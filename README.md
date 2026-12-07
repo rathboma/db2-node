@@ -285,6 +285,11 @@ spec. These are the rules:
 Each phase is a set of `epic` issues. Phase 1 is the smallest thing that can run a
 query against Db2 in Docker.
 
+Work areas: #2 foundation and tooling, #9 Docker test harness, #17 wire layer,
+#25 encodings, #30 connection and auth, #39 data types, #53 SQL execution,
+#64 transactions and pooling, #70 public API and release, #76 Beekeeper Studio
+readiness, #81 z/OS and IBM i.
+
 1. **Walking skeleton**: project tooling, Docker test harness, transport, DSS/DDM
    codecs, EBCDIC, `EXCSAT`/`ACCSEC`/`SECCHK`(`USRIDPWD`)/`ACCRDB`, `EXCSQLIMM`,
    simple `SELECT` with integer and string columns.
