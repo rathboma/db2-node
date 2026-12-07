@@ -1,2 +1,319 @@
 # db2-node
-pure typescript db2 driver. no native deps or downloads required
+
+Pure TypeScript Db2 driver. No native deps or downloads required.
+
+The driver speaks the DRDA wire protocol directly over TCP/TLS, the same protocol
+IBM's own CLI/ODBC and JCC drivers use. There is no `libdb2`, no `node-gyp`, and
+no clidriver download, so it installs anywhere Node runs and bundles cleanly into
+Electron apps such as [Beekeeper Studio](https://github.com/beekeeper-studio/beekeeper-studio).
+
+> **Status:** planning. The work is tracked as GitHub issues: one parent issue per
+> work area (labelled `epic`) with a sub-issue for each task. See [Roadmap](#roadmap).
+
+## Contents
+
+- [Goals and non-goals](#goals-and-non-goals)
+- [Architecture](#architecture)
+- [Protocol flows](#protocol-flows)
+- [Data types](#data-types)
+- [Testing](#testing)
+- [Code guidelines and file sizes](#code-guidelines-and-file-sizes)
+- [Roadmap](#roadmap)
+- [References](#references)
+
+## Goals and non-goals
+
+**Goals**
+
+- Connect to Db2 for Linux, UNIX and Windows (LUW) 11.5+ with user/password auth,
+  plain or TLS, with zero runtime dependencies beyond Node's `net`, `tls` and `crypto`.
+- Run queries and DML/DDL, prepared statements with parameters, stored procedures
+  (including OUT parameters and multiple result sets), and transactions.
+- Stream large result sets with backpressure, and cancel running queries.
+- Return rich column metadata (name, type, length, precision, scale, nullability)
+  that a database GUI needs.
+- Work inside Electron's main and utility processes and bundle with esbuild/Vite.
+
+**Later**
+
+- Db2 for z/OS and Db2 for IBM i (EBCDIC data, big-endian numerics, different catalogs).
+- Additional security mechanisms (Kerberos, plugins), XA, connection failover.
+
+**Non-goals**
+
+- ODBC/CLI API compatibility. The public API is idiomatic TypeScript, not a CLI shim.
+- Browser support. The driver needs raw TCP sockets.
+
+## Architecture
+
+The driver is a stack of layers. Each layer only talks to the one directly below
+it, and only the top layer is public.
+
+```
+┌──────────────────────────────────────────────────────────────┐
+│ 6. Public API     Client, Pool, query/stream/prepare/tx       │  src/client/
+├──────────────────────────────────────────────────────────────┤
+│ 5. Statements     Statement, Cursor, ResultSet, Procedure     │  src/statement/
+├──────────────────────────────────────────────────────────────┤
+│ 4. Session        handshake, auth, tx state, sections, queue  │  src/session/
+├──────────────────────────────────────────────────────────────┤
+│ 3. Commands       one builder/parser per DDM command & reply  │  src/protocol/commands/
+├──────────────────────────────────────────────────────────────┤
+│ 2. Codecs         DSS, DDM objects, FD:OCA, SQLCA/SQLDA,      │  src/protocol/{dss,ddm,fdoca}/
+│                   data types, CCSID/EBCDIC                    │  src/types/, src/encoding/
+├──────────────────────────────────────────────────────────────┤
+│ 1. Transport      socket / TLS, framing, timeouts             │  src/transport/
+└──────────────────────────────────────────────────────────────┘
+```
+
+### 1. Transport (`src/transport/`)
+
+- Wraps `net.Socket` / `tls.TLSSocket` behind a small `Transport` interface
+  (`write(buf)`, async iterator of complete DSS frames, `close()`), so higher layers
+  can be unit tested with an in-memory transport that replays recorded bytes.
+- Owns connect timeout, keepalive, TLS options (CA, `rejectUnauthorized`, SNI) and
+  socket error propagation. It knows nothing about DDM beyond the 6-byte DSS header
+  needed to cut the byte stream into frames.
+
+### 2. Codecs (`src/protocol/`, `src/types/`, `src/encoding/`)
+
+Pure functions over `Buffer`s with no I/O. This is where most of the unit tests live.
+
+- **DSS** (`protocol/dss/`): the 6-byte Data Stream Structure header (length, `0xD0`
+  magic, format/type flags, correlation id), request/reply/object DSS types, chaining
+  flags (`chained`, `same correlator`, `continue on error`) and continuation of
+  objects larger than 32 KB.
+- **DDM** (`protocol/ddm/`): `LL CP` encoded objects and parameters, extended-length
+  objects, a typed reader/writer (`DdmReader`, `DdmWriter`), and the code point
+  registry (`codepoints.ts`, generated from the spec and split by area so no file
+  is huge).
+- **FD:OCA** (`protocol/fdoca/`): parses `QRYDSC`/`SQLDTA` descriptors (triplets,
+  GDA/RLO/late descriptors) into a row layout, then decodes `QRYDTA` rows and encodes
+  parameter rows against that layout.
+- **SQL structures** (`protocol/sql/`): `SQLCARD` (sqlcode, sqlstate, tokens,
+  diagnostics), `SQLDARD` (column descriptors), `SQLDTA` (parameter data), `SQLSTT`.
+- **Types** (`types/`): one codec per Db2 type family (integer, float, decimal,
+  decfloat, char, graphic, binary, datetime, LOB, XML, boolean). Each handles both
+  byte orders, because the server's `TYPDEFNAM` (`QTDSQLX86` little-endian vs
+  `QTDSQL370` big-endian) decides how numerics are sent.
+- **Encoding** (`encoding/`): CCSID registry mapping CCSIDs to codecs. Node has
+  UTF-8/UTF-16/latin1 built in; EBCDIC (CCSID 37, 500, 1047) is implemented as
+  lookup tables because DDM character parameters (`EXTNAM`, `SRVNAM`, `RDBNAM`,
+  user id, ...) are EBCDIC until Unicode is negotiated with `UNICODEMGR`/`CCSIDMGR`.
+
+### 3. Commands (`src/protocol/commands/`)
+
+One file per DDM command and its reply, each exporting a `build*` and a `parse*`
+function: `excsat.ts`, `accsec.ts`, `secchk.ts`, `accrdb.ts`, `excsqlimm.ts`,
+`prpsqlstt.ts`, `dscsqlstt.ts`, `opnqry.ts`, `cntqry.ts`, `clsqry.ts`, `excsqlstt.ts`,
+`excsqlset.ts`, `rdbcmm.ts`, `rdbrllbck.ts`, `intrdbrqs.ts`. Reply messages
+(`*RM` codes such as `SQLERRRM`, `RDBNACRM`, `PRCCNVRM`) are parsed into typed
+objects and turned into `Db2Error`s in one place (`protocol/errors.ts`).
+
+### 4. Session (`src/session/`)
+
+A `Session` is one authenticated DRDA conversation on one socket.
+
+- **State machine**: `connecting → exchanging attributes → authenticating →
+  accessing RDB → ready → closed`, with `busy` while a request chain is in flight.
+- **Request queue**: DRDA allows one outstanding request chain per conversation.
+  The session serialises calls, assigns correlation ids, and lets the command layer
+  chain several DSSs (for example `PRPSQLSTT + OPNQRY`) into one round trip.
+- **Server profile**: manager levels from `EXCSATRD`, product id (`PRDID`, e.g.
+  `SQL11059` for LUW 11.5.9), server class, `TYPDEFNAM` and CCSIDs from `ACCRDBRM`.
+  Codecs read these instead of guessing.
+- **Packages and sections**: dynamic SQL on Db2 runs in sections of a bound
+  package. Like the CLI driver, the session uses the default dynamic packages in
+  collection `NULLID` (`SYSSH200`, `SYSLH...` for held cursors) and a section pool
+  that hands out and recycles section numbers per statement. Running out of
+  sections is a real failure mode, so the pool is bounded and observable.
+- **Transaction state**: autocommit, explicit commit/rollback, isolation level,
+  special registers (current schema, client info) applied with `EXCSQLSET`.
+- **Cancellation**: query timeout and cancel via `INTRDBRQS` where the server
+  supports it, otherwise by closing the socket and failing the session.
+
+### 5. Statements (`src/statement/`)
+
+- `Statement`: prepare, describe, bind and execute. Holds its section and the
+  described input/output layouts.
+- `Cursor`: `OPNQRY`/`CNTQRY`/`CLSQRY` with a configurable query block size and
+  row prefetch. Exposed as an async iterator and a Node `Readable` for backpressure.
+- `ResultSet`: rows plus column metadata, update count and warnings.
+- Procedure calls: `CALL` with IN/OUT/INOUT parameters and multiple result sets
+  (`RSLSETRM`, one `OPNQRYRM` per result set).
+- LOBs: small LOBs inline, large ones via `EXTDTA` / progressive streaming, exposed
+  as `Buffer`/`string` or streams depending on options.
+
+### 6. Public API (`src/client/`, `src/index.ts`)
+
+```ts
+import { connect, createPool } from 'db2-node'
+
+const conn = await connect({
+  host: 'localhost', port: 50000, database: 'TESTDB',
+  user: 'db2inst1', password: 'secret', ssl: false,
+})
+
+const { rows, columns } = await conn.query('SELECT * FROM t WHERE id = ?', [1])
+for await (const row of conn.stream('SELECT * FROM big_table')) { /* ... */ }
+await conn.transaction(async (tx) => { await tx.execute('UPDATE ...') })
+await conn.close()
+```
+
+- Options can also be given as a CLI-style connection string
+  (`DATABASE=...;HOSTNAME=...;PORT=...;UID=...;PWD=...;SECURITY=SSL`).
+- Type mapping is configurable: `BIGINT` and `DECIMAL`/`DECFLOAT` default to
+  `string` to avoid precision loss, with options for `bigint`/`number`; dates and
+  timestamps default to strings (Db2 timestamps have up to 12 fractional digits),
+  with an option for `Date`.
+- Errors are `Db2Error` with `sqlcode`, `sqlstate`, `tokens`, and a message. DRDA
+  sends no message text, so the driver optionally fetches it with
+  `SYSPROC.SQLCAMESSAGE`, the way the CLI does.
+- `Pool` is a thin layer over `Client` (idle timeout, max size, validation query).
+
+### Beekeeper Studio fit
+
+Beekeeper's clients extend `BasicDatabaseClient`
+(`apps/studio/src/lib/db/clients/BasicDatabaseClient.ts`). To back a Db2 client the
+driver must provide: column metadata for result grids, update counts, streaming for
+`queryStream`/`selectTopStream`, cancellable queries, version/server detection for
+`versionString`, multiple result sets, transactions for `executeApplyChanges`, and
+TLS. SSH tunnels are handled by Beekeeper, so the driver only needs host and port.
+Catalog queries (`SYSCAT.*` on LUW) belong in the Beekeeper client, not here.
+
+## Protocol flows
+
+Connect:
+
+```
+EXCSAT  ─────────────▶  EXCSATRD      manager levels, server name/class
+ACCSEC  ─────────────▶  ACCSECRD      security mechanism (+ DH token for encrypted)
+SECCHK  ─────────────▶  SECCHKRM      user id / password
+ACCRDB  ─────────────▶  ACCRDBRM      database, PRDID, TYPDEFNAM, CCSIDs
+```
+
+Query without results (DDL/DML): `EXCSQLIMM → SQLCARD` (+ `RDBUPDRM`).
+
+Query with results: `PRPSQLSTT (+SQLATTR) → SQLDARD`, `OPNQRY → OPNQRYRM, QRYDSC,
+QRYDTA...`, then `CNTQRY → QRYDTA` until `ENDQRYRM`, then `CLSQRY` if not already closed.
+
+Parameterised: `PRPSQLSTT`, `DSCSQLSTT` for input layout, then `EXCSQLSTT + SQLDTA`
+or `OPNQRY + SQLDTA`.
+
+Security mechanisms: `USRIDPWD` (3) first, then `EUSRIDPWD` (9) / `EUSRIDDTA`
+using Diffie-Hellman key agreement and DES or AES, which is required when the
+server uses `AUTHENTICATION=SERVER_ENCRYPT`. OpenSSL 3 puts DES in the legacy
+provider, so the driver may need its own small DES implementation.
+
+## Data types
+
+| Db2 type | Wire form | JS default |
+| --- | --- | --- |
+| SMALLINT, INTEGER | 2/4-byte int | `number` |
+| BIGINT | 8-byte int | `string` (opt. `bigint`) |
+| REAL, DOUBLE | IEEE 754 | `number` |
+| DECIMAL, NUMERIC | packed decimal | `string` |
+| DECFLOAT(16/34) | IEEE 754 decimal | `string` |
+| CHAR, VARCHAR, LONG VARCHAR | SBCS/mixed in server CCSID | `string` |
+| GRAPHIC, VARGRAPHIC | DBCS (usually UTF-16) | `string` |
+| BINARY, VARBINARY, CHAR FOR BIT DATA | bytes | `Buffer` |
+| DATE, TIME, TIMESTAMP | character | `string` (opt. `Date`) |
+| BLOB, CLOB, DBCLOB | inline, EXTDTA or locator | `Buffer` / `string` / stream |
+| XML | XML string or binary | `string` |
+| BOOLEAN | 1 byte | `boolean` |
+
+Every type gets nullable and non-null variants, both byte orders, and round-trip
+tests against a real server.
+
+## Testing
+
+**Unit tests** (Vitest, `test/unit/`) cover every codec and command with byte-level
+fixtures. Fixtures are hex dumps in `test/fixtures/` recorded from a real Db2
+server by the trace tool, so tests reflect real server behaviour, not our reading
+of the spec. Unit tests need no Docker and run on every push.
+
+**Integration tests** (Vitest, `test/integration/`) run against a real Db2 LUW
+server in Docker using [Testcontainers](https://node.testcontainers.org/):
+
+- Image `icr.io/db2_community/db2` (Community Edition), started with
+  `privileged: true`, `LICENSE=accept`, `DB2INST1_PASSWORD`, `DBNAME=TESTDB`, and
+  waited on the `Setup has completed` log line.
+- Db2 takes minutes to start, so one container is started in Vitest
+  `globalSetup` and shared by all suites; each suite works in its own schema.
+- `DB2_TEST_URL` points the suite at an existing server instead (local or CI
+  service), skipping Testcontainers.
+- A second container profile enables TLS for SSL tests and `SERVER_ENCRYPT` for
+  encrypted-auth tests.
+- The image is amd64 only. On Apple Silicon it needs Rosetta/emulation in Docker,
+  or use `DB2_TEST_URL` with a remote server.
+
+**CI** (GitHub Actions): lint, typecheck and unit tests on every push; integration
+tests on PRs and `main`, with the image cached between runs.
+
+**Debugging**: `DB2_NODE_TRACE=1` logs every DSS sent and received as annotated hex
+(code point names, lengths). Wireshark's DRDA dissector is the second opinion.
+
+## Code guidelines and file sizes
+
+Small files keep the protocol code reviewable and make it easy to map code to the
+spec. These are the rules:
+
+- **Files: aim for under 300 lines, hard limit 500** (enforced with ESLint
+  `max-lines`, blank lines and comments excluded). If a file grows past 300, split
+  it by responsibility before adding more.
+- **Functions: aim for under 50 lines.** Long parsers are split per DDM object or
+  per FD:OCA triplet type.
+- **One concept per file**: one DDM command (builder + reply parser) per file in
+  `protocol/commands/`, one type family per file in `types/`, one CCSID table per
+  file in `encoding/`.
+- **Large tables are generated or split**: code points are grouped by area
+  (`codepoints/commands.ts`, `codepoints/replies.ts`, `codepoints/params.ts`);
+  EBCDIC tables are one file each. Generated files carry a header saying so and
+  are exempt from the line limit.
+- **Tests mirror `src/`**: `src/protocol/commands/excsat.ts` is tested in
+  `test/unit/protocol/commands/excsat.test.ts`. Test files may go to 800 lines;
+  beyond that, split by scenario.
+- **Layering**: imports only go down the stack in the [Architecture](#architecture)
+  diagram. Codecs never do I/O. Only `src/index.ts` is public.
+- **No runtime dependencies** without discussion. TypeScript `strict`, no `any` in
+  `src/` except at well-commented protocol boundaries.
+- **Spec references**: code implementing a spec rule cites it, e.g.
+  `// DDM: EXCSAT (X'1041')`, so reviewers can check it against the standard.
+
+## Roadmap
+
+Each phase is a set of `epic` issues. Phase 1 is the smallest thing that can run a
+query against Db2 in Docker.
+
+1. **Walking skeleton**: project tooling, Docker test harness, transport, DSS/DDM
+   codecs, EBCDIC, `EXCSAT`/`ACCSEC`/`SECCHK`(`USRIDPWD`)/`ACCRDB`, `EXCSQLIMM`,
+   simple `SELECT` with integer and string columns.
+2. **Core SQL**: all scalar data types, prepared statements and parameters,
+   cursors and streaming, transactions, error model and messages.
+3. **Production ready**: TLS, encrypted auth, LOBs and XML, stored procedures and
+   multiple result sets, cancellation and timeouts, pooling, public API polish,
+   npm release.
+4. **Beekeeper Studio**: validate against `BasicDatabaseClient` needs, bundling in
+   Electron, prototype Db2 client in Beekeeper.
+5. **Other platforms**: Db2 for z/OS and IBM i compatibility.
+
+## References
+
+Protocol specifications (the source of truth):
+
+- The Open Group, *DRDA, Version 5*: Vol. 1 Distributed Relational Database
+  Architecture (C114), Vol. 2 Formatted Data Object Content Architecture, FD:OCA
+  (C115), Vol. 3 Distributed Data Management Architecture, DDM (C116). Available
+  from [The Open Group library](https://publications.opengroup.org/).
+- IBM documentation for the [Db2 CLI/ODBC driver](https://www.ibm.com/docs/en/db2/11.5)
+  and JCC for behaviour such as default packages, `SQLCAMESSAGE` and connection keywords.
+
+Implementations to read for behaviour (check licenses before reusing any code):
+
+- [Apache Derby network client](https://github.com/apache/derby/tree/trunk/java/org.apache.derby.client)
+  (`org.apache.derby.client.net`), a complete Java DRDA client. Apache-2.0.
+- [pydrda](https://github.com/nakagami/pydrda), a pure Python DRDA driver for Db2 and Derby.
+- [Wireshark DRDA dissector](https://gitlab.com/wireshark/wireshark/-/blob/master/epan/dissectors/packet-drda.c)
+  for code point names and capture analysis.
+- IBM's CLI/ODBC driver and `ibm_db` as the behavioural reference: capture their
+  traffic with Wireshark to confirm what a real client sends.
