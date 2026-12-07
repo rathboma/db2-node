@@ -7,7 +7,8 @@ IBM's own CLI/ODBC and JCC drivers use. There is no `libdb2`, no `node-gyp`, and
 no clidriver download, so it installs anywhere Node runs and bundles cleanly into
 Electron apps such as [Beekeeper Studio](https://github.com/beekeeper-studio/beekeeper-studio).
 
-> **Status:** planning. The work is tracked as GitHub issues: one parent issue per
+> **Status:** early development. Project tooling is in place; the driver itself
+> is not usable yet. The work is tracked as GitHub issues: one parent issue per
 > work area (labelled `epic`) with a sub-issue for each task. See [Roadmap](#roadmap).
 
 ## Contents
@@ -16,6 +17,7 @@ Electron apps such as [Beekeeper Studio](https://github.com/beekeeper-studio/bee
 - [Architecture](#architecture)
 - [Protocol flows](#protocol-flows)
 - [Data types](#data-types)
+- [Development](#development)
 - [Testing](#testing)
 - [Code guidelines and file sizes](#code-guidelines-and-file-sizes)
 - [Roadmap](#roadmap)
@@ -225,12 +227,64 @@ provider, so the driver may need its own small DES implementation.
 Every type gets nullable and non-null variants, both byte orders, and round-trip
 tests against a real server.
 
+## Development
+
+Requires Node 22+ and pnpm (version pinned in `package.json`).
+
+```sh
+pnpm install
+pnpm lint          # ESLint (file-size and layering rules) + Prettier check
+pnpm typecheck     # tsc, strict
+pnpm test:unit     # Vitest with coverage, no Docker needed
+pnpm build         # ESM + CJS + .d.ts into dist/
+pnpm test:smoke    # import dist/ from both ESM and CommonJS
+```
+
+`pnpm format` fixes formatting and auto-fixable lint problems.
+
+### Protocol tracing
+
+`DB2_NODE_TRACE=1`, or the `trace` connection option, logs every DSS sent and
+received with its structure and code point names. `trace: true` writes to
+stderr, `trace: (line) => ...` receives each line, and `trace: false` turns it
+off even when the variable is set. `PASSWORD`, `NEWPASSWORD` and `SECTKN` data
+is always masked, and a security command whose payload cannot be parsed is
+masked whole.
+
+```
+db2-node #2 >> send 45 bytes
+  RQSDSS corr=1 len=45 @0000
+    EXCSAT (X'1041') len=39 @0006
+      EXTNAM (X'115E') len=11 @000a  84 82 f2 95 96 84 85  |.......|
+      MGRLVLLS (X'1404') len=24 @0015  14 03 00 07 24 07 00 07 ...
+```
+
+Trace lives in `src/trace/`, below every other layer, so it parses DSS and DDM
+headers on its own and never throws on bad input. The DDM code point registry
+calls `registerCodePointNames()` to give it names.
+
 ## Testing
 
 **Unit tests** (Vitest, `test/unit/`) cover every codec and command with byte-level
 fixtures. Fixtures are hex dumps in `test/fixtures/` recorded from a real Db2
 server by the trace tool, so tests reflect real server behaviour, not our reading
 of the spec. Unit tests need no Docker and run on every push.
+
+Fixture files are annotated hex: `#` or `//` start comments, `@send` and `@recv`
+mark direction, and hex may be spaced or packed.
+
+```
+# EXCSAT sent by the driver
+@send
+00 2d d0 01 00 01      # RQSDSS len=45 corr=1
+00 27 10 41            # EXCSAT
+...
+```
+
+Helpers in `test/helpers/`: `loadHexFixture(name, direction?)` and
+`loadConversation(name)` read fixtures, `formatHexFixture(chunks)` writes them
+(for the recorder), and `expect(buf).toEqualBytes(expected)` fails with the first
+differing offset, a hex window and an annotated structure diff.
 
 **Integration tests** (Vitest, `test/integration/`) run against a real Db2 LUW
 server in Docker using [Testcontainers](https://node.testcontainers.org/):
@@ -259,22 +313,25 @@ Small files keep the protocol code reviewable and make it easy to map code to th
 spec. These are the rules:
 
 - **Files: aim for under 300 lines, hard limit 500** (enforced with ESLint
-  `max-lines`, blank lines and comments excluded). If a file grows past 300, split
+  `max-lines`, blank lines and comments excluded: a warning at 300, an error
+  at 501). If a file grows past 300, split
   it by responsibility before adding more.
-- **Functions: aim for under 50 lines.** Long parsers are split per DDM object or
+- **Functions: aim for under 50 lines** (lint warns at 50 and fails at 100). Long parsers are split per DDM object or
   per FD:OCA triplet type.
 - **One concept per file**: one DDM command (builder + reply parser) per file in
   `protocol/commands/`, one type family per file in `types/`, one CCSID table per
   file in `encoding/`.
 - **Large tables are generated or split**: code points are grouped by area
   (`codepoints/commands.ts`, `codepoints/replies.ts`, `codepoints/params.ts`);
-  EBCDIC tables are one file each. Generated files carry a header saying so and
-  are exempt from the line limit.
+  EBCDIC tables are one file each. Generated files are named `*.generated.ts`,
+  carry a header saying so, and are exempt from the line limits.
 - **Tests mirror `src/`**: `src/protocol/commands/excsat.ts` is tested in
   `test/unit/protocol/commands/excsat.test.ts`. Test files may go to 800 lines;
   beyond that, split by scenario.
 - **Layering**: imports only go down the stack in the [Architecture](#architecture)
-  diagram. Codecs never do I/O. Only `src/index.ts` is public.
+  diagram, enforced by the local `layer-imports` lint rule (`eslint/layers.js`
+  holds the layer map). Codecs never do I/O. `src/trace/` is shared by every
+  layer and imports none of them. Only `src/index.ts` is public.
 - **No runtime dependencies** without discussion. TypeScript `strict`, no `any` in
   `src/` except at well-commented protocol boundaries.
 - **Spec references**: code implementing a spec rule cites it, e.g.

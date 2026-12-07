@@ -1,0 +1,13 @@
+# Hand-built example, not recorded from a server.
+# EXCSAT with EXTNAM "db2node" (EBCDIC) and a manager level list.
+@send
+00 2d d0 01 00 01            # RQSDSS len=45 corr=1
+00 27 10 41                  # EXCSAT (X'1041') len=39
+00 0b 11 5e                  # EXTNAM (X'115E') len=11
+84 82 f2 95 96 84 85         # "db2node" in CCSID 500
+00 18 14 04                  # MGRLVLLS (X'1404') len=24
+14 03 00 07                  # AGENT 7
+24 07 00 07                  # SQLAM 7
+24 0f 00 07                  # RDB 7
+14 40 00 07                  # SECMGR 7
+14 74 00 05                  # CMNTCPIP 5
