@@ -2,6 +2,7 @@
   "name": "db2-node",
   "version": "0.0.0",
   "description": "Pure TypeScript Db2 driver. No native dependencies.",
+  "license": "Apache-2.0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/rathboma/db2-node.git"

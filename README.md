@@ -379,3 +379,7 @@ Implementations to read for behaviour (check licenses before reusing any code):
   for code point names and capture analysis.
 - IBM's CLI/ODBC driver and `ibm_db` as the behavioural reference: capture their
   traffic with Wireshark to confirm what a real client sends.
+
+## License
+
+[Apache License 2.0](LICENSE)
