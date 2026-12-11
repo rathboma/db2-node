@@ -313,8 +313,15 @@ A `Session` is one authenticated DRDA conversation on one socket.
   `CLSQRY` (plus `RDBCMM` under autocommit) unless the server already
   closed it (`ENDQRYRM` with QRYCLSIMP, `ABNUOWRM`). A row SQLCA +100 ends
   the rows but leaves the cursor open on the server, as IBM clients see when
-  they do not ask for implicit close. Errors while fetching close the
-  cursor. Rows are objects by column name (`rowMode: 'object'`, later
+  they do not ask for implicit close. A fetch that fails comes back as
+  `ENDQRYRM` with SVRCOD 8 and the SQLCA (e.g. -801) after the good rows:
+  those rows are returned first, then `Db2SqlError` is thrown and the cursor
+  closed. Calls on one cursor are serialised. `CLSQRY` never takes the
+  caller's abort signal, so a section is only reused once its cursor is
+  closed. Under autocommit the open is committed with `OPNQRY`; if `CNTQRY`
+  ran after that, closing commits again (chained with `CLSQRY`, or alone
+  when the server already closed the cursor), so reads hold no locks after
+  the query. Rows are objects by column name (`rowMode: 'object'`, later
   duplicate names win) or arrays (`rowMode: 'array'`).
 - `query(session, sql, values)` (`query.ts`) reads every row into a
   `QueryResult` (`rows`, `columns`, `rowCount`, `warnings`). Without values,
