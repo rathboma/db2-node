@@ -2,6 +2,8 @@ import type { AccrdbReply, ManagerLevels, ServerAttributes } from '../protocol/c
 
 /** What the driver learned about the server while connecting. */
 export interface ServerProfile {
+  /** The database (RDBNAM) the session accessed. */
+  database: string
   /** Product id from ACCRDBRM, e.g. `SQL11058`. */
   productId: string
   /** Product family from the product id: `SQL` is Db2 LUW, `DSN` Db2 for z/OS, `QSQ` Db2 for i. */
@@ -33,8 +35,10 @@ export function buildServerProfile(
   attrs: ServerAttributes,
   accrdb: AccrdbReply,
   ddmCcsid: number,
+  database = '',
 ): ServerProfile {
   return {
+    database,
     productId: accrdb.prdid,
     product: productFamily(accrdb.prdid),
     version: productVersion(accrdb.prdid),

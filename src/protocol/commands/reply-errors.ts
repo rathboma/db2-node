@@ -1,4 +1,4 @@
-import { Db2AuthenticationError, Db2ReplyError } from '../../errors'
+import { Db2AuthenticationError, Db2ReplyError, Db2SqlError } from '../../errors'
 import type { AuthErrorCode, Db2Error } from '../../errors'
 import { CP, codePointName } from '../ddm'
 import type { SqlCa } from '../sql'
@@ -41,6 +41,10 @@ export function replyError(reply: ReplyMessage, context: string, sqlca?: SqlCa):
   if (reply.codePoint === CP.SECCHKRM && reply.secchkcd !== undefined) {
     return authError(reply.secchkcd)
   }
+  // SQLERRRM is how the server says an SQL statement failed: the SQLCA has the details.
+  if (reply.codePoint === CP.SQLERRRM && sqlca && sqlca.sqlcode < 0) {
+    return sqlError(sqlca, reply)
+  }
   let what = DESCRIPTIONS[reply.codePoint] ?? 'request failed'
   if (reply.rdbnam && what.startsWith('database '))
     what = `database ${reply.rdbnam}${what.slice(8)}`
@@ -62,6 +66,22 @@ export function replyError(reply: ReplyMessage, context: string, sqlca?: SqlCa):
       sqlstate: sqlca?.sqlstate,
     },
   )
+}
+
+/**
+ * The error for an SQLCA with a negative SQLCODE, and the reply message that
+ * came with it, if any.
+ */
+export function sqlError(sqlca: SqlCa, reply?: ReplyMessage): Db2SqlError {
+  return new Db2SqlError({
+    sqlcode: sqlca.sqlcode,
+    sqlstate: sqlca.sqlstate,
+    tokens: sqlca.tokens,
+    sqlerrproc: sqlca.sqlerrproc,
+    sqlerrd: sqlca.sqlerrd,
+    reply: reply?.name,
+    severity: reply?.svrcod,
+  })
 }
 
 /** DDM SECCHKCD values and what they mean for the caller. */

@@ -30,6 +30,11 @@ export class ReplyCollector {
     return this.done
   }
 
+  /** Correlation ids of the requests in the chain that expect a reply, in order. */
+  get expectedReplies(): readonly number[] {
+    return this.expected
+  }
+
   /** Every reply DSS, in arrival order. */
   get all(): readonly Dss[] {
     return this.order

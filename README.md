@@ -8,7 +8,8 @@ no clidriver download, so it installs anywhere Node runs and bundles cleanly int
 Electron apps such as [Beekeeper Studio](https://github.com/beekeeper-studio/beekeeper-studio).
 
 > **Status:** early development. The driver connects and authenticates (plain,
-> TLS, clear-text or encrypted password) but cannot run SQL yet. The work is tracked as GitHub issues: one parent issue per
+> TLS, clear-text or encrypted password) and runs statements without result
+> sets (`conn.execute()`); queries with rows come next. The work is tracked as GitHub issues: one parent issue per
 > work area (labelled `epic`) with a sub-issue for each task. See [Roadmap](#roadmap).
 
 ## Contents
@@ -68,7 +69,7 @@ any layer below it. Only the top layer is public.
 └──────────────────────────────────────────────────────────────┘
 Shared (layer 0, used by every layer, imports none of them):
   src/errors/   Db2Error and its subclasses (Db2ProtocolError, Db2ConnectionError,
-                Db2AuthenticationError, Db2ReplyError, EncodingError, ...)
+                Db2AuthenticationError, Db2ReplyError, Db2SqlError, EncodingError, ...)
   src/trace/    protocol trace logging
 ```
 
@@ -156,6 +157,11 @@ objects and turned into `Db2Error`s in one place
   SRVDGN, CODPNT, PRCCNVCD, SYNERRCD, SECCHKCD). `expectReply(replies, cp, ...)`
   returns the reply a command wants, or throws what the server reported: the
   first reply message with severity 8 (ERROR) or more, with its SQLCARD.
+- `expectSqlcard(replies, ...)` is `expectReply` for SQL commands: it returns
+  the SQLCA (or undefined when it is null) and throws `Db2SqlError`
+  (`sqlError()`) for a negative SQLCODE. `ENDUOWRM` (commit/rollback) is
+  read in `rdbcmm.ts`; `writePkgnamcsn()` (`pkgnamcsn.ts`) is shared by every
+  command that names a package section.
 - `replyError()` makes a `Db2ReplyError` (`reply`, `codePoint`, `severity`,
   `sqlcode`, `sqlstate`, `diagnostic`), or a `Db2AuthenticationError` for a
   SECCHKRM. SECCHKCD values map to codes such as `PASSWORD_INVALID`,
@@ -206,17 +212,35 @@ A `Session` is one authenticated DRDA conversation on one socket.
 - **Server profile**: manager levels from `EXCSATRD`, product id (`PRDID`, e.g.
   `SQL11059` for LUW 11.5.9), server class, `TYPDEFNAM` and CCSIDs from `ACCRDBRM`.
   Codecs read these instead of guessing.
-- **Packages and sections**: dynamic SQL on Db2 runs in sections of a bound
-  package. Like the CLI driver, the session uses the default dynamic packages in
-  collection `NULLID` (`SYSSH200`, `SYSLH...` for held cursors) and a section pool
-  that hands out and recycles section numbers per statement. Running out of
-  sections is a real failure mode, so the pool is bounded and observable.
-- **Transaction state**: autocommit, explicit commit/rollback, isolation level,
-  special registers (current schema, client info) applied with `EXCSQLSET`.
+- **Packages and sections** (`sections.ts`): dynamic SQL on Db2 runs in
+  sections of a bound package. Like the CLI driver, the session uses the
+  default dynamic packages in collection `NULLID` (`SYSSH200`-`SYSSH202`:
+  small, cursors held over commit, cursor stability, consistency token
+  `SYSLVL01`, 65 sections each). `session.sections` is a `SectionPool` that
+  hands a section to each statement or open cursor and reuses the lowest
+  released one; `inUse` and `capacity` (195) are observable, and running out
+  is a `Db2Error` that says to close statements, not a server failure.
+- **SQL context** (`sql-context.ts`): `session.sql` holds what SQL commands
+  need: the database name, the DDM codec (for `PKGNAMCSN`), the codec for
+  statement text (the mixed-byte CCSID, UTF-8) and how to read SQLCARDs
+  (byte order and single-byte CCSID). `replyGroups(collector)` splits a
+  reply chain into one list of DDM objects per command.
+- **Transaction state**: `session.autocommit` (on by default) makes each
+  statement send `RDBCMM` in the same request chain, so a statement plus its
+  commit is one round trip. Isolation level and special registers (current
+  schema, client info) applied with `EXCSQLSET` come with #64.
 - **Cancellation**: query timeout and cancel via `INTRDBRQS` where the server
   supports it, otherwise by closing the socket and failing the session.
 
 ### 5. Statements (`src/statement/`)
+
+- `executeImmediate(session, sql)` runs a statement without parameters or
+  rows with `EXCSQLIMM` (+ `SQLSTT`), plus `RDBCMM` when autocommit is on, in
+  one round trip, and returns `{ rowCount, warnings }`: `rowCount` is
+  SQLERRD3, warnings are SQLCAs with a positive SQLCODE other than +100. The
+  statement's error wins over one from the commit after it.
+- `commit(session)` / `rollback(session)` send `RDBCMM` / `RDBRLLBCK` and
+  check `ENDUOWRM` (which Db2 sends with SVRCOD 4) and its SQLCARD.
 
 - `Statement`: prepare, describe, bind and execute. Holds its section and the
   described input/output layouts.
@@ -251,9 +275,19 @@ await conn.close()
   `string` to avoid precision loss, with options for `bigint`/`number`; dates and
   timestamps default to strings (Db2 timestamps have up to 12 fractional digits),
   with an option for `Date`.
-- Errors are `Db2Error` with `sqlcode`, `sqlstate`, `tokens`, and a message. DRDA
-  sends no message text, so the driver optionally fetches it with
-  `SYSPROC.SQLCAMESSAGE`, the way the CLI does.
+- `conn.execute(sql)` runs a statement that returns no rows and commits it.
+- SQL failures are `Db2SqlError` (a `Db2Error`) with `sqlcode`, `sqlstate`,
+  `tokens`, `sqlerrproc`, `sqlerrd`, `messageId` (`SQL0104N`) and `code`, a
+  category from the SQLSTATE: `SYNTAX_ERROR` (42601), `UNDEFINED_OBJECT`
+  (42704), `UNDEFINED_COLUMN` (42703), `DUPLICATE_OBJECT` (42710),
+  `NOT_AUTHORIZED` (42501/42502), `DUPLICATE_KEY` (23505),
+  `CONSTRAINT_VIOLATION` (other class 23), `DATA_ERROR` (class 22),
+  `ROLLED_BACK` (40001), `LOCK_TIMEOUT` (57033), else `SQL_ERROR`. DRDA sends
+  no message text, so the message is `SQL0204N SQLCODE=-204, SQLSTATE=42704.
+  Tokens: "S.T".`; the driver will optionally fetch the text with
+  `SYSPROC.SQLCAMESSAGE`, the way the CLI does (#63). DDM-level failures
+  (`PRCCNVRM`, `SYNTAXRM`, `RDBNACRM`, ...) stay `Db2ReplyError`; an `SQLERRRM`
+  that carries a negative SQLCODE becomes `Db2SqlError` with `reply` set.
 - `Pool` is a thin layer over `Client` (idle timeout, max size, validation query).
 
 ### Beekeeper Studio fit
@@ -277,7 +311,20 @@ SECCHK  ─────────────▶  SECCHKRM      user id / pass
 ACCRDB  ─────────────▶  ACCRDBRM      database, PRDID, TYPDEFNAM, CCSIDs
 ```
 
-Query without results (DDL/DML): `EXCSQLIMM → SQLCARD` (+ `RDBUPDRM`).
+Query without results (DDL/DML): `EXCSQLIMM + SQLSTT → (RDBUPDRM) SQLCARD`,
+chained with `RDBCMM → ENDUOWRM, SQLCARD` under autocommit. `SQLSTT` is a
+nullable mixed string with a 4-byte big-endian length followed by a null
+single-byte string; `PKGNAMCSN` is RDBNAM, collection and package id (18
+bytes each, in the DDM CCSID), the 8-byte consistency token and a 2-byte
+section number. Db2 reports an SQL error with just an SQLCARD (negative
+SQLCODE), not a reply message.
+
+SQLCA (`protocol/sql/sqlcard.ts`): `readSqlcaGroup(data, offset)` reads an
+SQLCAGRP wherever it appears (SQLCARD, SQLDARD, each QRYDTA row) and returns
+where it ends; integers follow TYPDEFNAM, string lengths are big-endian,
+SQLERRMC tokens are separated by X'FF'. The SQLDIAGGRP after it is null
+unless the client asks for diagnostics (DIAGLVL), which the driver does not;
+its statement part is read, condition rows are refused.
 
 Query with results: `PRPSQLSTT (+SQLATTR) → SQLDARD`, `OPNQRY → OPNQRYRM, QRYDSC,
 QRYDTA...`, then `CNTQRY → QRYDTA` until `ENDQRYRM`, then `CLSQRY` if not already closed.
