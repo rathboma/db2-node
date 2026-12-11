@@ -7,15 +7,39 @@ IBM's own CLI/ODBC and JCC drivers use. There is no `libdb2`, no `node-gyp`, and
 no clidriver download, so it installs anywhere Node runs and bundles cleanly into
 Electron apps such as [Beekeeper Studio](https://github.com/beekeeper-studio/beekeeper-studio).
 
-> **Status:** early development. The driver connects and authenticates (plain,
-> TLS, clear-text or encrypted password), runs queries and statements with
-> parameters (`conn.query()`, `conn.execute()`, `conn.prepare()`), streams
-> rows through cursors, and runs transactions. Stored procedures and batches
-> come next. The work is tracked as GitHub issues: one parent issue per
-> work area (labelled `epic`) with a sub-issue for each task. See [Roadmap](#roadmap).
+> **Status:** early development, not yet on npm. The driver connects and
+> authenticates (plain, TLS, clear-text or encrypted password), runs queries and
+> statements with parameters, streams rows through cursors and Node streams, and
+> runs transactions. Stored procedures, batches, cancellation and pooling come
+> next. The work is tracked as GitHub issues: one parent issue per work area
+> (labelled `epic`) with a sub-issue for each task. See [Roadmap](#roadmap).
+
+## Usage
+
+```ts
+import { connect, Db2SqlError } from 'db2-node'
+
+const conn = await connect({
+  host: 'localhost', database: 'SAMPLE', user: 'db2inst1', password: 'secret',
+})
+const { rows, columns } = await conn.query('SELECT id, name FROM app.items WHERE id > ?', [10])
+await conn.execute('UPDATE app.items SET name = ? WHERE id = ?', ['pear', 2])
+for await (const row of conn.stream('SELECT * FROM app.big_table')) {
+  /* one query block in memory at a time; break closes the cursor */
+}
+await conn.transaction(async (tx) => {
+  await tx.execute('DELETE FROM app.items WHERE id = ?', [3])
+})
+await conn.close()
+```
+
+The [usage guide](docs/usage.md) covers connecting, queries, types, streaming,
+prepared statements, transactions and errors. `pnpm docs` builds the API reference
+(TypeDoc) into `docs/api/`.
 
 ## Contents
 
+- [Usage](#usage)
 - [Goals and non-goals](#goals-and-non-goals)
 - [Architecture](#architecture)
 - [Protocol flows](#protocol-flows)
@@ -353,18 +377,38 @@ await conn.transaction(async (tx) => { await tx.execute('UPDATE ...') })
 await conn.close()
 ```
 
+`src/index.ts` is the only public entry point; everything else is internal. The
+session never leaks: `Connection` reaches it through `sessionOf(conn)`, which is
+not exported.
+
 - Options can also be given as a CLI-style connection string
   (`DATABASE=...;HOSTNAME=...;PORT=...;UID=...;PWD=...;SECURITY=SSL`).
 - Type mapping is configurable: `BIGINT` and `DECIMAL`/`DECFLOAT` default to
   `string` to avoid precision loss, with options for `bigint`/`number`; dates and
   timestamps default to strings (Db2 timestamps have up to 12 fractional digits),
-  with an option for `Date`.
+  with an option for `Date`. `types` can be set in `ConnectOptions` (kept on the
+  session) and per query; the query's options win field by field. Unknown fields
+  and values throw before anything is sent.
 - `conn.execute(sql, values?)` runs a statement that returns no rows and
   commits it; `conn.query(sql, values?, { rowMode, types, blockSize })` reads
   every row; `conn.prepare(sql)` returns a `PreparedStatement` to run many
-  times (`execute`, `open` for a `Cursor`, `close`). `conn.stream()` and a
-  Node `Readable` come with #73, on top of `Cursor`. `Transaction` has the
+  times (`execute`, `open` for a `Cursor`, `close`). `Transaction` has the
   same `execute` and `query`.
+- `conn.cursor(sql, values?, opts)` opens a `Cursor` (`statement/query.ts`
+  `openQuery`); `conn.stream(sql, values?, opts)` returns a `RowStream`
+  (`client/stream.ts`), an object-mode `Readable` over the same cursor. Both
+  refuse a statement without result columns before running it (it is
+  prepared, found to have no columns, and released). The stream opens the
+  cursor on its first `_read`, so an unread stream sends nothing and cannot
+  emit an unhandled `'error'`; each `_read` takes one `nextRows()` block, so
+  the fetch follows the reader. `_destroy` (also on `break`) waits for an
+  open in flight and closes the cursor; the stream's async iterator resolves
+  only after that. A fetch error is held until the rows before it are read
+  (Node drops buffered rows on destroy).
+- Row types follow `rowMode`: methods are generic in their options, and
+  `RowOf<O>` gives `Record<string, unknown>` for objects (the default),
+  `unknown[]` for `rowMode: 'array'`, and the union when the mode is only
+  known at run time. `QueryResult<T>`, `Cursor<T>` and `RowStream<T>` carry it.
 - Transactions (`client/transaction.ts`): `conn.transaction(fn, { isolation })`
   turns autocommit off, runs `fn(tx)`, commits when it resolves and rolls
   back when it throws, then restores autocommit and isolation. Statements run
@@ -533,6 +577,25 @@ pnpm test:smoke    # import dist/ from both ESM and CommonJS
 ```
 
 `pnpm format` fixes formatting and auto-fixable lint problems.
+
+`pnpm docs` builds the TypeDoc API reference into `docs/api/` (git-ignored); CI
+builds it on every push and fails on warnings, such as a public type that
+references one `src/index.ts` does not export.
+
+### Releasing
+
+Releases are published to npm from CI (`.github/workflows/release.yml`) when a
+`v*` tag is pushed:
+
+1. Move the `Unreleased` notes in `CHANGELOG.md` under a `## x.y.z` heading.
+2. `npm version x.y.z` (commits and tags), then `git push --follow-tags`.
+3. The workflow checks that the tag matches `package.json` and the changelog has
+   the section (`pnpm release:check`), runs lint, typecheck, unit tests, build
+   and smoke tests, publishes with npm provenance, and creates a GitHub release
+   from the changelog section.
+
+Publishing needs npm trusted publishing configured for this repository and
+workflow, or an `NPM_TOKEN` secret.
 
 ### Protocol tracing
 

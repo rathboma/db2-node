@@ -13,17 +13,13 @@ export type ObjectRow = Record<string, unknown>
  * mode is only known at run time.
  */
 export type RowOf<O> = 'rowMode' extends keyof O
-  ? RowForMode<NonNullable<O['rowMode' & keyof O]>>
-  : ObjectRow
-
-/** (Tuples keep a union mode from being split up.) */
-type RowForMode<M> = [M] extends [never]
-  ? ObjectRow
-  : [M] extends ['array']
-    ? unknown[]
-    : [M] extends ['object']
-      ? ObjectRow
+  ? // Tuples keep a union mode from being split up.
+    [NonNullable<O['rowMode' & keyof O]>] extends [never] | ['object']
+    ? ObjectRow
+    : [NonNullable<O['rowMode' & keyof O]>] extends ['array']
+      ? unknown[]
       : ResultRow
+  : ObjectRow
 
 /**
  * Turns decoded rows (arrays in column order) into what the caller asked

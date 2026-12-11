@@ -166,7 +166,10 @@ export class Connection {
     const session = sessionOf(this)
     checkQueryOptions(options)
     const { highWaterMark, ...queryOptions } = options
-    return new RowStream(() => openQuery(session, sql, values, queryOptions), { highWaterMark })
+    return new RowStream(() => openQuery(session, sql, values, queryOptions), {
+      highWaterMark,
+      signal: options.signal,
+    })
   }
 
   /**

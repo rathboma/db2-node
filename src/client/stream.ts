@@ -9,6 +9,11 @@ export interface StreamOptions {
    * buffer can hold up to one block more. Default 16.
    */
   highWaterMark?: number
+  /**
+   * Aborting destroys the stream. A fetch already sent is aborted too,
+   * which closes the connection (see `RequestOptions.signal`).
+   */
+  signal?: AbortSignal
 }
 
 /**
@@ -26,13 +31,15 @@ export class RowStream<T extends ResultRow = ResultRow> extends Readable {
   #cursor: Cursor<T> | undefined
   #opening: Promise<Cursor<T>> | undefined
   #failure: Error | undefined
+  readonly #signal: AbortSignal | undefined
 
   /** @internal Use `connection.stream()`. */
   constructor(
     private readonly open: () => Promise<Cursor<T>>,
     options: StreamOptions = {},
   ) {
-    super({ objectMode: true, highWaterMark: options.highWaterMark ?? 16 })
+    super({ objectMode: true, highWaterMark: options.highWaterMark ?? 16, signal: options.signal })
+    this.#signal = options.signal
   }
 
   /** Warnings the query reported so far (positive SQLCODEs). */
@@ -78,7 +85,7 @@ export class RowStream<T extends ResultRow = ResultRow> extends Readable {
   private async pull(): Promise<void> {
     const cursor = this.#cursor ?? (await this.openCursor())
     if (this.destroyed) return
-    const rows = await cursor.nextRows()
+    const rows = await cursor.nextRows({ signal: this.#signal })
     if (this.destroyed) return
     if (rows.length === 0) {
       this.push(null)
