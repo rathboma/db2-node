@@ -7,15 +7,21 @@ export type {
   ExecuteOptions,
   PoolOptions,
   PoolStats,
+  QueryArgs,
+  QueryArgsWith,
+  RowStream,
   TransactionOptions,
 } from './client'
 export type {
+  ArrayRowOptions,
   BatchOptions,
   BatchResult,
   CallOptions,
   CallResult,
   Cursor,
   ExecuteResult,
+  ObjectRow,
+  ObjectRowOptions,
   PreparedStatement,
   QueryOptions,
   QueryResult,
@@ -30,9 +36,12 @@ export type {
   ClientInfo,
   ConnectOptions,
   IsolationLevel,
+  ParsedConnectionString,
+  RequestOptions,
   SecurityMechanism,
   ServerProfile,
 } from './session'
+export type { ManagerLevels } from './protocol/commands'
 export type { TlsOptions } from './transport'
 export {
   Db2AuthenticationError,
@@ -46,6 +55,18 @@ export {
   EncodingError,
   UnsupportedCcsidError,
 } from './errors'
-export type { AuthErrorCode, BatchRowError, ConnectionErrorCode, SqlErrorCode } from './errors'
+export type {
+  AuthErrorCode,
+  AuthErrorOptions,
+  ConnectionErrorCode,
+  ConnectionErrorOptions,
+  Db2ErrorOptions,
+  EncodingOperation,
+  ProtocolErrorOptions,
+  ReplyErrorOptions,
+  SqlErrorCode,
+  SqlErrorOptions,
+} from './errors'
+export type { BatchRowError } from './errors'
 export { TypedParameter, typed } from './types'
 export type { ParameterTypeName, TypeOptions, TypedOptions } from './types'

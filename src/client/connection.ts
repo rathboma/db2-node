@@ -1,12 +1,12 @@
-import { readFile } from 'node:fs/promises'
-import { Db2ConnectionError, Db2Error } from '../errors'
-import { checkIsolation, openSession, parseConnectionString } from '../session'
-import type { ClientInfo, ConnectOptions, IsolationLevel, ServerProfile, Session } from '../session'
+import { Db2Error } from '../errors'
+import { checkIsolation } from '../session'
+import type { ClientInfo, IsolationLevel, ServerProfile, Session } from '../session'
 import {
   PreparedStatement,
   call,
   commit,
   execute,
+  openQuery,
   executeBatch,
   query,
   rollback,
@@ -14,16 +14,22 @@ import {
   withServerMessage,
 } from '../statement'
 import type {
+  ArrayRowOptions,
   BatchOptions,
   BatchResult,
   CallOptions,
   CallResult,
+  Cursor,
   ExecuteResult,
+  ObjectRow,
+  ObjectRowOptions,
   QueryOptions,
   QueryResult,
 } from '../statement'
 import { executeArgs } from './arguments'
-import { cancellable } from './request-options'
+import type { QueryArgs, QueryArgsWith } from './arguments'
+import { cancellable, requestOptions } from './request-options'
+import { RowStream } from './stream'
 import type { ExecuteOptions } from './request-options'
 import { runTransaction } from './transaction'
 import type { Transaction, TransactionOptions } from './transaction'
@@ -98,16 +104,20 @@ export class Connection {
 
   /**
    * Run an SQL statement and read every row. `values` fill `?` parameter
-   * markers. Rows are objects keyed by column name (or arrays with
-   * `rowMode: 'array'`); `columns` describes them. A statement that returns
-   * no rows is run too, and `rowCount` says how many rows it changed.
+   * markers. Rows are objects keyed by column name, or arrays with
+   * `rowMode: 'array'`; `R` types them. `columns` describes them. A
+   * statement that returns no rows is run too, and `rowCount` says how many
+   * rows it changed.
    */
-  query(sql: string, options?: QueryOptions & ExecuteOptions): Promise<QueryResult>
-  query(
+  query<R extends object = ObjectRow>(
     sql: string,
-    values: readonly unknown[],
-    options?: QueryOptions & ExecuteOptions,
-  ): Promise<QueryResult>
+    ...args: QueryArgs<ObjectRowOptions & ExecuteOptions>
+  ): Promise<QueryResult<R>>
+  query<R extends unknown[] = unknown[]>(
+    sql: string,
+    ...args: QueryArgsWith<ArrayRowOptions & ExecuteOptions>
+  ): Promise<QueryResult<R>>
+  query(sql: string, ...args: QueryArgs<QueryOptions & ExecuteOptions>): Promise<QueryResult>
   async query(
     sql: string,
     second?: readonly unknown[] | (QueryOptions & ExecuteOptions),
@@ -159,6 +169,70 @@ export class Connection {
     return await withServerMessage(session, () =>
       cancellable(options, (r) => call(session, sql, values, { ...options, ...r })),
     )
+  }
+
+  /**
+   * Open a cursor on a query, to read its rows a block at a time
+   * (`next()`, `nextRows()`, `for await`) with `columns` known up front.
+   * Read it to the end or close it, to free its server cursor. A statement
+   * that returns no rows is refused without being run. `signal` and
+   * `timeout` cover the open and every later fetch.
+   */
+  cursor<R extends object = ObjectRow>(
+    sql: string,
+    ...args: QueryArgs<ObjectRowOptions & ExecuteOptions>
+  ): Promise<Cursor<R>>
+  cursor<R extends unknown[] = unknown[]>(
+    sql: string,
+    ...args: QueryArgsWith<ArrayRowOptions & ExecuteOptions>
+  ): Promise<Cursor<R>>
+  cursor(sql: string, ...args: QueryArgs<QueryOptions & ExecuteOptions>): Promise<Cursor>
+  async cursor(
+    sql: string,
+    second?: readonly unknown[] | (QueryOptions & ExecuteOptions),
+    third?: QueryOptions & ExecuteOptions,
+  ): Promise<Cursor> {
+    const [values, options] = executeArgs(second, third)
+    return await cancellable(options, (r) =>
+      openQuery(sessionOf(this), sql, values, { ...options, ...r }),
+    )
+  }
+
+  /**
+   * The rows of a query as a Node `Readable` in object mode, which is also
+   * an async iterable: `for await (const row of conn.stream(sql))`. The
+   * query opens on the first read and rows are fetched a query block
+   * (`blockSize`) at a time as the reader asks. Leaving the loop early, or
+   * destroying the stream, closes the cursor on the server. Every error,
+   * bad arguments included, comes as the stream's `'error'` (the loop's
+   * exception). A statement that returns no rows is refused without being run.
+   */
+  stream<R extends object = ObjectRow>(
+    sql: string,
+    ...args: QueryArgs<ObjectRowOptions & ExecuteOptions>
+  ): RowStream<R>
+  stream<R extends unknown[] = unknown[]>(
+    sql: string,
+    ...args: QueryArgsWith<ArrayRowOptions & ExecuteOptions>
+  ): RowStream<R>
+  stream(sql: string, ...args: QueryArgs<QueryOptions & ExecuteOptions>): RowStream
+  stream(
+    sql: string,
+    second?: readonly unknown[] | (QueryOptions & ExecuteOptions),
+    third?: QueryOptions & ExecuteOptions,
+  ): RowStream {
+    let open: () => Promise<Cursor>
+    let signal: AbortSignal | undefined
+    try {
+      const [values, options] = executeArgs(second, third)
+      const session = sessionOf(this)
+      const request = requestOptions(options)
+      signal = request.signal
+      open = () => openQuery(session, sql, values, { ...options, ...request })
+    } catch (err) {
+      open = () => Promise.reject(err)
+    }
+    return new RowStream(open, signal)
   }
 
   /**
@@ -292,45 +366,4 @@ export class Connection {
     if (inTransaction.has(this))
       throw new Db2Error(`cannot ${action} while a transaction() is running`)
   }
-}
-
-/**
- * Connect to a Db2 database, with an options object or a CLI-style
- * connection string (`DATABASE=...;HOSTNAME=...;PORT=...;UID=...;PWD=...`).
- */
-export async function connect(options: ConnectOptions | string): Promise<Connection> {
-  const resolved = await resolveOptions(options)
-  const session = await openSession(resolved)
-  try {
-    await setSpecialRegisters(
-      session,
-      {
-        schema: resolved.currentSchema,
-        path: resolved.currentPath,
-        clientInfo: resolved.clientInfo,
-      },
-      { signal: resolved.signal },
-    )
-  } catch (err) {
-    session.destroy()
-    throw err
-  }
-  return Connection.fromSession(session)
-}
-
-async function resolveOptions(options: ConnectOptions | string): Promise<ConnectOptions> {
-  if (typeof options !== 'string') return options
-  const { sslServerCertificate, ...parsed } = parseConnectionString(options)
-  if (sslServerCertificate === undefined) return parsed
-  let ca: Buffer
-  try {
-    ca = await readFile(sslServerCertificate)
-  } catch (cause) {
-    throw new Db2ConnectionError(
-      'CONNECT_FAILED',
-      `cannot read SSLServerCertificate ${sslServerCertificate}: ${(cause as Error).message}`,
-      { cause },
-    )
-  }
-  return { ...parsed, ssl: { ca } }
 }

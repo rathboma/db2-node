@@ -10,6 +10,9 @@ import {
   withServerMessage,
 } from '../statement'
 import type {
+  ArrayRowOptions,
+  ObjectRow,
+  ObjectRowOptions,
   BatchOptions,
   BatchResult,
   CallOptions,
@@ -19,6 +22,7 @@ import type {
   QueryResult,
 } from '../statement'
 import { executeArgs } from './arguments'
+import type { QueryArgs, QueryArgsWith } from './arguments'
 import { cancellable } from './request-options'
 import type { ExecuteOptions } from './request-options'
 
@@ -62,12 +66,15 @@ export class Transaction {
   }
 
   /** Run an SQL statement in this transaction and read every row. */
-  query(sql: string, options?: QueryOptions & ExecuteOptions): Promise<QueryResult>
-  query(
+  query<R extends object = ObjectRow>(
     sql: string,
-    values: readonly unknown[],
-    options?: QueryOptions & ExecuteOptions,
-  ): Promise<QueryResult>
+    ...args: QueryArgs<ObjectRowOptions & ExecuteOptions>
+  ): Promise<QueryResult<R>>
+  query<R extends unknown[] = unknown[]>(
+    sql: string,
+    ...args: QueryArgsWith<ArrayRowOptions & ExecuteOptions>
+  ): Promise<QueryResult<R>>
+  query(sql: string, ...args: QueryArgs<QueryOptions & ExecuteOptions>): Promise<QueryResult>
   query(
     sql: string,
     second?: readonly unknown[] | (QueryOptions & ExecuteOptions),

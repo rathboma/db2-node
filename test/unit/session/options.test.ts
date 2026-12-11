@@ -16,6 +16,13 @@ describe('normalizeOptions', () => {
       applicationName: 'db2-node',
     })
     expect(o.password).toBe('s3cret')
+    expect(o.types).toEqual({})
+  })
+
+  it('keeps the type mapping', () => {
+    expect(normalizeOptions({ ...base, types: { bigint: 'bigint' } }).types).toEqual({
+      bigint: 'bigint',
+    })
   })
 
   it('keeps the password out of logs, JSON and toString', () => {
@@ -218,6 +225,8 @@ describe('normalizeOptions session settings', () => {
     [{ currentPath: ['A', ''] }, /currentPath/],
     [{ clientInfo: 'x' }, /clientInfo/],
     [{ clientInfo: { user: 1 } }, /clientInfo.user/],
+    [{ types: { bigint: 'long' } }, /types.bigint must be one of/],
+    [{ types: { lobs: 'stream' } }, /types.lobs is not a type option/],
   ])('rejects %o', (extra, message) => {
     expect(() => normalizeOptions({ ...base, ...(extra as object) })).toThrow(message)
   })

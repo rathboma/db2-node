@@ -31,6 +31,7 @@ jobs:
       - run: pnpm test:unit
       - run: pnpm build
       - run: pnpm test:smoke
+      - run: pnpm docs:api
 
   integration:
     name: Integration tests (Db2 in Docker)

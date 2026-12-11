@@ -3,6 +3,7 @@ import { buildRequestChain, DssType } from '../protocol/dss'
 import type { ChainEntry, ReplyCollector } from '../protocol/dss'
 import type { DdmObject } from '../protocol/ddm'
 import type { Transport } from '../transport'
+import type { TypeOptions } from '../types'
 import { handshake } from './handshake'
 import { readCancellable } from './cancel'
 import { sendInterrupt } from './interrupt'
@@ -82,6 +83,8 @@ export class Session {
    * SQL text are not tracked.
    */
   readonly registers: SessionRegisters = {}
+  /** Type mapping from the connect options; a query's own options win field by field. */
+  types: Partial<TypeOptions> = {}
   /**
    * Prepared statements and cursors that are open on this session. They add
    * and remove themselves, so a pool can close what a caller left open.
@@ -146,6 +149,7 @@ export class Session {
     session.autocommit = options.autocommit
     session.serverMessages = options.serverMessages
     session.isolation = options.isolation
+    session.types = options.types
     session.stateValue = 'ready'
     return session
   }

@@ -2,7 +2,10 @@ import type { ColumnDescriptor, Row } from '../protocol/sql'
 import type { RowMode } from './options'
 
 /** A row as returned to callers: an object keyed by column name, or an array. */
-export type ResultRow = Record<string, unknown> | unknown[]
+export type ResultRow = ObjectRow | unknown[]
+
+/** A row with `rowMode: 'object'` (the default): values keyed by column name. */
+export type ObjectRow = Record<string, unknown>
 
 /**
  * Turns decoded rows (arrays in column order) into what the caller asked

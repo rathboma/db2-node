@@ -1,6 +1,8 @@
 import { inspect } from 'node:util'
 import type { TraceOption } from '../trace'
 import type { TlsOptions } from '../transport'
+import { checkTypeOptions } from '../types'
+import type { TypeOptions } from '../types'
 import { DEFAULT_PACKAGES, checkIsolation } from './sections'
 import type { IsolationLevel } from './sections'
 
@@ -46,6 +48,11 @@ export interface ConnectOptions {
   currentPath?: readonly string[]
   /** Client information the server shows in monitoring (`MON_GET_CONNECTION`). */
   clientInfo?: ClientInfo
+  /**
+   * How column values map to JavaScript for every query on this connection
+   * (BIGINT, DECIMAL/DECFLOAT, dates). A query's own `types` win field by field.
+   */
+  types?: Partial<TypeOptions>
   /**
    * Replace the message of a Db2SqlError with the server's message text
    * (SYSPROC.SQLERRM, one extra round trip per error), as the Db2 CLP
@@ -193,6 +200,7 @@ function sessionSettings(options: ConnectOptions) {
     currentSchema: checkSchema(options.currentSchema),
     currentPath: checkPath(options.currentPath),
     clientInfo: checkClientInfo(options.clientInfo),
+    types: checkTypeOptions(options.types),
     packageCollection: checkCollection(options.packageCollection),
   }
 }

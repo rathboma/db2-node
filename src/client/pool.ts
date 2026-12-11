@@ -1,8 +1,17 @@
 import { Db2Error } from '../errors'
 import type { ConnectOptions, Session } from '../session'
-import type { ExecuteResult, QueryOptions, QueryResult } from '../statement'
+import type {
+  ArrayRowOptions,
+  ExecuteResult,
+  ObjectRow,
+  ObjectRowOptions,
+  QueryOptions,
+  QueryResult,
+} from '../statement'
 import { executeArgs } from './arguments'
-import { Connection, connect, revoke, sessionOf, transactionRunning } from './connection'
+import type { QueryArgs, QueryArgsWith } from './arguments'
+import { connect } from './connect'
+import { Connection, revoke, sessionOf, transactionRunning } from './connection'
 import { baselineOf, resetSession, validateSession } from './pool-reset'
 import type { Baseline } from './pool-reset'
 import { cancellable } from './request-options'
@@ -157,12 +166,15 @@ export class Pool {
   }
 
   /** Run a statement and read every row, on any connection; see Connection.query(). */
-  query(sql: string, options?: QueryOptions & ExecuteOptions): Promise<QueryResult>
-  query(
+  query<R extends object = ObjectRow>(
     sql: string,
-    values: readonly unknown[],
-    options?: QueryOptions & ExecuteOptions,
-  ): Promise<QueryResult>
+    ...args: QueryArgs<ObjectRowOptions & ExecuteOptions>
+  ): Promise<QueryResult<R>>
+  query<R extends unknown[] = unknown[]>(
+    sql: string,
+    ...args: QueryArgsWith<ArrayRowOptions & ExecuteOptions>
+  ): Promise<QueryResult<R>>
+  query(sql: string, ...args: QueryArgs<QueryOptions & ExecuteOptions>): Promise<QueryResult>
   async query(
     sql: string,
     second?: readonly unknown[] | (QueryOptions & ExecuteOptions),

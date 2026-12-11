@@ -9,7 +9,7 @@ const lines = (max) => ({ max, skipBlankLines: true, skipComments: true })
 // File size rules from README.md#code-guidelines-and-file-sizes.
 // Generated files (*.generated.ts) are exempt.
 export default tseslint.config(
-  { ignores: ['dist/', 'coverage/', 'node_modules/', 'test/lint-fixtures/'] },
+  { ignores: ['dist/', 'coverage/', 'node_modules/', 'test/lint-fixtures/', 'docs/api/'] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
