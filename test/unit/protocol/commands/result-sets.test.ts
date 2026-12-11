@@ -63,7 +63,20 @@ describe('CALL result sets', () => {
     expect(parseRslsetrm(empty, ebcdic)).toEqual([])
   })
 
-  it('refuses PKGNAMCSN forms it cannot read', () => {
+  it('uses the variable PKGNAMCSN form for names over 18 bytes, both ways', () => {
+    const long = {
+      ...section,
+      collection: 'DB2NODE_CALL_1234567',
+      consistencyToken: 'A\x00\xff\x01BCDE',
+    }
+    const p = params(buildExcsqlstt({ ...target, section: long }, { allowCommit: true }))[0]!
+    // 3 lengths, RDBNAM and PKGID padded to 18, the 20-byte collection, token, section.
+    expect(p.data).toHaveLength(6 + 18 + 20 + 18 + 8 + 2)
+    expect(Buffer.from(p.data.subarray(0, 2)).readUInt16BE()).toBe(18)
+    expect(parsePkgnamcsn(p, ebcdic)).toEqual(long)
+  })
+
+  it('refuses PKGNAMCSN data it cannot read', () => {
     const short = readDdmObjects(ddm(CP.PKGNAMCSN, Buffer.alloc(40)))[0]!
     expect(() => parsePkgnamcsn(short, ebcdic)).toThrow(/40 bytes/)
   })

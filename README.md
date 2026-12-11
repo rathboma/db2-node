@@ -363,15 +363,30 @@ A `Session` is one authenticated DRDA conversation on one socket.
   `Cursor` on its own section, then closed. Result-set cursors are not held
   over a commit, so under autocommit `RDBCMM` is sent after they are read
   (chained with the call when no result sets are asked for, as `execute()`
-  does). OUT values come back by parameter name.
+  does). OUT values come back by parameter name. Result sets are read in
+  full into memory. Db2 closes them on any commit, so a statement that
+  commits while a call's result sets are being read (another statement run
+  concurrently on the same connection under autocommit) makes the call fail.
+  If the call fails, result sets no `Cursor` took over get `CLSQRY`.
+  Db2 describes a `CALL`'s parameters as result columns in `PRPSQLSTT`, so a
+  prepared `CALL` has no `columns`. A procedure's result sets live in its own
+  package, named after its schema: past 18 bytes `PKGNAMCSN` takes the SQLAM 7
+  variable form (a 2-byte length before each name), which both
+  `parsePkgnamcsn` and `writePkgnamcsn` handle.
 - Batches (`batch.ts`): `runBatch` chains `EXCSQLSTT + SQLDTA` once per row
   (1000 rows or 4 MiB per round trip, plus `RDBCMM` under autocommit), and
-  reads each row's SQLCARD. A failed row does not stop the rest of its round
-  trip; after it, `Db2BatchError` carries each row's count and the errors.
+  reads each row's SQLCARD, with continue-on-error set on each row's DSS. A
+  failed row does not stop the rest of its round trip; after it,
+  `Db2BatchError` carries each row's count and the errors. A class 40 error
+  (a -911 deadlock) rolled back the rows before it in the unit of work, so
+  their counts are dropped. 10,000 inserts take about 0.5 s against about
+  27 s one at a time (CI, local Db2).
 - Server message text (`server-message.ts`): with the `serverMessages`
   connect option, a `Db2SqlError` from the public API gets the server's text
   from `VALUES SYSPROC.SQLERRM('SQL204', tokens, delimiter, 'en_US', 1)`, the
-  same text the CLP prints, at one more round trip per error.
+  same text the CLP prints, at one more round trip per error. Db2 LUW only;
+  errors thrown by a `PreparedStatement` or `Cursor` directly keep the built
+  message.
 - LOBs: small LOBs inline, large ones via `EXTDTA` / progressive streaming, exposed
   as `Buffer`/`string` or streams depending on options.
 

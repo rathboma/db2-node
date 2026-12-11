@@ -81,6 +81,24 @@ describe('runBatch', () => {
     expect(server.done()).toBe(true)
   })
 
+  it('drops the counts of rows a deadlock rolled back with the unit of work', async () => {
+    const { session, target } = await connected([
+      {
+        commands: [CP.EXCSQLSTT, CP.EXCSQLSTT, CP.EXCSQLSTT],
+        replies: endChain([
+          ...excsqlimmReplies(FIRST_ID, sqlcard(0, '00000', 1)),
+          ...excsqlimmReplies(FIRST_ID + 1, sqlcard(-911, '40001', 0, ['2']), false),
+          ...excsqlimmReplies(FIRST_ID + 2, sqlcard(0, '00000', 1)),
+        ]),
+      },
+    ])
+    session.autocommit = false
+    const err = (await runBatch(session, target, [], [[], [], []]).catch(
+      (e: unknown) => e,
+    )) as Db2BatchError
+    expect(err.rowCounts).toEqual([undefined, undefined, 1])
+  })
+
   it('checks rowsPerRequest and does nothing for no rows', async () => {
     const { session, target } = await connected([])
     await expect(runBatch(session, target, [], [[]], { rowsPerRequest: 0 })).rejects.toThrow(

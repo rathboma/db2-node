@@ -11,8 +11,9 @@ export interface BatchRowError {
 /**
  * Some rows of a batch failed. The other rows of the same round trip still
  * ran (and were committed under autocommit); rows after that round trip were
- * not sent. `rowCounts` has the count of each row that ran, undefined for
- * failed rows and rows not run.
+ * not sent. `rowCounts` has the count of each row that ran and stays done,
+ * undefined for failed rows, rows not run, and rows a class 40 error (such
+ * as a -911 deadlock) rolled back with the unit of work.
  */
 export class Db2BatchError extends Db2Error {
   readonly rowCounts: (number | undefined)[]

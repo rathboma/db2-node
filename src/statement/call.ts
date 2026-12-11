@@ -5,7 +5,9 @@ import { DssType } from '../protocol/dss'
 import type { ChainEntry } from '../protocol/dss'
 import {
   UowDisposition,
+  buildClsqry,
   buildExcsqlstt,
+  parseOpnqryrm,
   parseRslsetrm,
   parseSqldtard,
   replyFailure,
@@ -108,20 +110,27 @@ async function readCall(
   const reply = { ...session.sql.reply, context: 'calling the procedure' }
   const failure = replyFailure(head!, reply)
   if (failure) throw failure
-  const { sqlca, outValues } = readStatus(session, head!, options)
-  if (sqlca && sqlca.sqlcode < 0) throw sqlError(sqlca)
   const rslset = head!.find((o) => o.codePoint === CP.RSLSETRM)
   const sections = rslset ? parseRslsetrm(rslset, session.sql.ddmCodec) : []
-  if (sections.length !== sets.length) {
-    throw new Db2ProtocolError(
-      `the CALL named ${sections.length} result sets but ${sets.length} were opened`,
-    )
+  let status: CallResult
+  try {
+    if (sections.length !== sets.length) {
+      throw new Db2ProtocolError(
+        `the CALL named ${sections.length} result sets but ${sets.length} were opened`,
+      )
+    }
+    const { sqlca, outValues } = readStatus(session, head!, options)
+    if (sqlca && sqlca.sqlcode < 0) throw sqlError(sqlca)
+    status = {
+      ...executeResult(sqlca),
+      outParameters: outParameters(parameters, outValues),
+      resultSets: [],
+    }
+  } catch (err) {
+    await closeResultSets(session, target, sections, sets)
+    throw err
   }
-  return {
-    ...executeResult(sqlca),
-    outParameters: outParameters(parameters, outValues),
-    resultSets: await readResultSets(session, target, sections, sets, options),
-  }
+  return { ...status, resultSets: await readResultSets(session, target, sections, sets, options) }
 }
 
 /** The CALL's own replies, then the replies of each result set (each from its OPNQRYRM). */
@@ -197,10 +206,21 @@ async function readResultSets(
   try {
     for (let i = 0; i < sets.length; i++) {
       const at = { ...target, section: sections[i]! }
-      const columns = resultSetColumns(session, sets[i]!)
-      // The caller commits once every result set is read.
+      let columns: ColumnDescriptor[]
+      try {
+        columns = resultSetColumns(session, sets[i]!)
+      } catch (err) {
+        await closeResultSets(session, target, sections.slice(i), sets.slice(i))
+        throw err
+      }
+      // The caller commits once every result set is read. A cursor that
+      // fails to open closes itself.
+      const open = Cursor.fromOpenReplies(session, at, columns, sets[i]!, options, () => {}, false)
       cursors.push(
-        await Cursor.fromOpenReplies(session, at, columns, sets[i]!, options, () => {}, false),
+        await open.catch(async (err: unknown) => {
+          await closeResultSets(session, target, sections.slice(i + 1), sets.slice(i + 1))
+          throw err
+        }),
       )
     }
     const out: ResultSet[] = []
@@ -209,6 +229,29 @@ async function readResultSets(
   } finally {
     for (const cursor of cursors) await cursor.close().catch(() => {})
   }
+}
+
+/**
+ * Close result sets the server opened that no Cursor took over (CLSQRY for
+ * each, in one round trip), so a failed CALL leaves no cursor open.
+ * Failures are ignored: the CALL's own error is the one to report.
+ */
+async function closeResultSets(
+  session: Session,
+  target: SectionTarget,
+  sections: readonly PackageSection[],
+  sets: readonly DdmObject[][],
+): Promise<void> {
+  const entries: ChainEntry[] = []
+  sets.forEach((set, i) => {
+    const section = sections[i]
+    if (!section) return
+    const { instance } = parseOpnqryrm(set[0]!)
+    const payload = buildClsqry({ ...target, section }, instance)
+    entries.push({ type: DssType.REQUEST, payload })
+  })
+  if (entries.length === 0 || session.state === 'failed' || session.state === 'closed') return
+  await session.request(entries).catch(() => {})
 }
 
 /** SQLCINRD: the columns of a result set, laid out as SQLDARD without its SQLCA. */

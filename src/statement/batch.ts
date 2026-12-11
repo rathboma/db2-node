@@ -55,12 +55,21 @@ export async function runBatch(
     const { entries, count } = chainRows(session, target, parameters, rows, next, perRequest)
     const autocommit = session.autocommit
     if (autocommit) entries.push(commitEntry())
+    // The server runs the rest of the chain after a failed row.
+    entries.at(-1)!.continueOnError = false
     const groups = replyGroups(await session.request(entries, options))
-    const errors = readRows(session, groups.slice(0, count), next, rowCounts, warnings)
-    if (autocommit) {
-      checkEndUnitOfWork(session, groups.at(-1)!, 'committing', UowDisposition.COMMITTED)
+    let errors: BatchRowError[]
+    try {
+      errors = readRows(session, groups.slice(0, count), next, rowCounts, warnings)
+    } finally {
+      if (autocommit) {
+        checkEndUnitOfWork(session, groups[count]!, 'committing', UowDisposition.COMMITTED)
+      }
     }
-    if (errors.length > 0) throw new Db2BatchError(rowCounts, errors)
+    if (errors.length > 0) {
+      forgetRolledBack(errors, rowCounts, autocommit ? next : 0)
+      throw new Db2BatchError(rowCounts, errors)
+    }
     next += count
   }
   const counts = rowCounts as number[]
@@ -83,7 +92,9 @@ function chainRows(
   while (start + count < rows.length && count < perRequest) {
     if (count > 0 && bytes >= MAX_REQUEST_BYTES) break
     const data = parameterData(session, parameters, rows[start + count]!)
-    entries.push({ type: DssType.REQUEST, payload: command }, ...data)
+    const row: ChainEntry[] = [{ type: DssType.REQUEST, payload: command }, ...data]
+    row.at(-1)!.continueOnError = true
+    entries.push(...row)
     bytes += command.length + data.reduce((n, e) => n + e.payload.length, 0)
     count++
   }
@@ -101,6 +112,8 @@ function readRows(
   const options = { ...session.sql.reply, context: 'executing a batch' }
   const errors: BatchRowError[] = []
   groups.forEach((replies, i) => {
+    // No reply: the server did not run the row (rowCounts stays undefined).
+    if (replies.length === 0) return
     try {
       const failure = replyFailure(replies, options)
       if (failure) throw failure
@@ -113,4 +126,18 @@ function readRows(
     }
   })
   return errors
+}
+
+/**
+ * A row that rolled back the unit of work (class 40, e.g. -911) took the
+ * rows before it with it, back to `uowStart`: they no longer count.
+ */
+function forgetRolledBack(
+  errors: readonly BatchRowError[],
+  rowCounts: (number | undefined)[],
+  uowStart: number,
+) {
+  const last = errors.findLast((e) => e.error.sqlstate.startsWith('40'))
+  if (!last) return
+  rowCounts.fill(undefined, uowStart, last.index)
 }

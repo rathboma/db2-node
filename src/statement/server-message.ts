@@ -35,6 +35,8 @@ export function serverMessageSql(err: Db2SqlError): string | undefined {
  */
 export async function addServerMessage(session: Session, err: unknown): Promise<void> {
   if (!(err instanceof Db2SqlError) || !session.serverMessages) return
+  // SYSPROC.SQLERRM is Db2 LUW's; elsewhere the lookup would only fail.
+  if (session.server.product !== 'LUW') return
   if (err.serverMessage !== undefined || session.state === 'failed' || session.state === 'closed')
     return
   const sql = serverMessageSql(err)
