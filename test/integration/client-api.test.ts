@@ -124,7 +124,7 @@ describeWithProfile('default')('client API', () => {
 
   it('opens a cursor with the columns known before the first row', async () => {
     const cursor = await conn.cursor(
-      "SELECT N, CAST('r' || CHAR(N) AS VARCHAR(10)) AS LABEL FROM (" + numbers(1000) + ') X',
+      "SELECT N, CAST('r' || RTRIM(CHAR(N)) AS VARCHAR(10)) AS LABEL FROM (" + numbers(1000) + ') X',
       { blockSize: 2048 },
     )
     try {
