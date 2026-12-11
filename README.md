@@ -106,6 +106,25 @@ Pure functions over `Buffer`s with no I/O. This is where most of the unit tests 
   UTF-8/UTF-16/latin1 built in; EBCDIC (CCSID 37, 500, 1047) is implemented as
   lookup tables because DDM character parameters (`EXTNAM`, `SRVNAM`, `RDBNAM`,
   user id, ...) are EBCDIC until Unicode is negotiated with `UNICODEMGR`/`CCSIDMGR`.
+  - `getCodec(ccsid)` returns a `Codec` (`decode(bytes, start?, end?)`, `encode`,
+    `canEncode`) or throws `UnsupportedCcsidError` (`src/errors/encoding-error.ts`).
+    The decode range lets row decoders read cells in place. CCSID 65535 is binary
+    (`FOR BIT DATA`) and has no codec. Look codecs up per column, when data is read,
+    so an unknown CCSID only fails the columns that use it.
+  - Unicode: 1208 (UTF-8), 1200/13488 (UTF-16/UCS-2 big-endian), 1202 (UTF-16LE).
+    Single-byte: 37, 500, 1047 (EBCDIC), 819, 850, 912, 915, 923, 1250, 1251, 1252.
+    Unknown characters encode to the code page's substitution byte; decoding never
+    throws (invalid input, including lone surrogates, is U+FFFD).
+  - East Asian CCSIDs of non-Unicode databases (single-byte, double-byte and mixed,
+    e.g. 1114/1385/1386 for GBK, 943/941 for Shift-JIS) are decode-only, via ICU's
+    `TextDecoder` in Node and Electron (Windows-31J/WHATWG mappings, not exact IBM
+    tables). The driver sends its own character data as UTF-8/UTF-16 and lets the
+    server convert.
+  - `ddm-ccsid.ts`: DDM strings default to CCSID 500; the session sends
+    `UNICODEMGR` level 1208 in `EXCSAT` and switches to UTF-8 if the server echoes it.
+  - Code page tables are `tables/ccsid-*.generated.ts`, written by
+    `scripts/generate-codepage-tables.py` from Python's standard codecs, and tested
+    against glibc iconv output.
 
 ### 3. Commands (`src/protocol/commands/`)
 
