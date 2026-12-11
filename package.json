@@ -52,12 +52,14 @@
     "fixtures:record": "vitest run --config vitest.record.config.ts",
     "docs:api": "typedoc",
     "release:check": "node scripts/release-check.mjs",
-    "test:remote": "vitest run --config vitest.remote.config.ts"
+    "test:remote": "vitest run --config vitest.remote.config.ts",
+    "test:emulator": "vitest run --config vitest.emulator.config.ts"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@types/node": "^22.20.7",
     "@vitest/coverage-v8": "^5.1.2",
+    "db2-zos-emulator": "github:rathboma/DB2-IBM-zos-dev-emulator#dbcf448b1551e1abf6586b95eda79c29339230fc",
     "eslint": "^10.16.0",
     "eslint-config-prettier": "^10.1.9",
     "globals": "^17.15.0",
@@ -71,6 +73,7 @@
   },
   "pnpm": {
     "onlyBuiltDependencies": [
+      "db2-zos-emulator",
       "esbuild"
     ]
   }

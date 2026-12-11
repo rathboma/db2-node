@@ -31,6 +31,7 @@ export function readDescription(
     littleEndian: reply.sqlcard.littleEndian,
     codec: reply.sqlcard.codec,
     mixedCodec: reply.sqlcard.mixedCodec,
+    sqlam: session.sql.sqlam,
   })
   if (sqlca && sqlca.sqlcode < 0) throw sqlError(sqlca)
   return { columns, sqlca }

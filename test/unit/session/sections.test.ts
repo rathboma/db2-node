@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { Db2Error } from '../../../src/errors'
-import { DEFAULT_PACKAGES, SectionPool, packagesIn } from '../../../src/session'
+import {
+  DEFAULT_PACKAGES,
+  SectionPool,
+  ZOS_PACKAGES,
+  packagesFor,
+  packagesIn,
+} from '../../../src/session'
 
 const small = { ...DEFAULT_PACKAGES, packages: ['SYSSH200', 'SYSSH201'], sectionsPerPackage: 3 }
 
@@ -105,5 +111,18 @@ describe('packagesIn', () => {
       packageId: 'SYSSH200',
       consistencyToken: 'SYSLVL01',
     })
+  })
+})
+
+describe('packagesFor', () => {
+  it('uses the large SYSLH packages on z/OS and SYSSH elsewhere', () => {
+    expect(packagesFor('ZOS')).toBe(ZOS_PACKAGES)
+    expect(packagesFor('LUW')).toBe(DEFAULT_PACKAGES)
+    expect(packagesFor('IBMI')).toBe(DEFAULT_PACKAGES)
+    expect(packagesFor('ZOS', 'DSNCOLL')).toMatchObject({
+      collection: 'DSNCOLL',
+      packages: ZOS_PACKAGES.packages,
+    })
+    expect(new SectionPool(ZOS_PACKAGES).capacity).toBe(3 * 385 - 1)
   })
 })

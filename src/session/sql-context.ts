@@ -1,6 +1,7 @@
 import { getCodec } from '../encoding'
 import type { Codec } from '../encoding'
 import type { ExpectReplyOptions } from '../protocol/commands'
+import { CP } from '../protocol/ddm'
 import type { RowDecoderOptions, SqldtaOptions } from '../protocol/sql'
 import { REQUESTER_DATA } from './requester'
 import { sqlcaCodec as sqlcaCodecFor } from './sqlca-codec'
@@ -24,7 +25,12 @@ export interface SqlContext {
   rows: Omit<RowDecoderOptions, 'types'>
   /** For reading replies; `context` is filled in per command. */
   reply: Omit<ExpectReplyOptions, 'context'>
+  /** SQLAM level the server agreed to: it picks the SQLDARD layout. */
+  sqlam: number
 }
+
+/** SQLAM level assumed when EXCSATRD names none: the level Db2 LUW 11.5 grants. */
+const SQLAM_DEFAULT = 10
 
 /** UTF-8, which the driver asks for in TYPDEFOVR, when the server names no CCSID. */
 const FALLBACK_CCSID = 1208
@@ -47,6 +53,7 @@ export function sqlContext(server: ServerProfile): SqlContext {
       ccsids,
       sqlcaCodec,
     },
+    sqlam: server.managers.get(CP.SQLAM) ?? SQLAM_DEFAULT,
     reply: {
       codec: ddmCodec,
       sqlcard: {

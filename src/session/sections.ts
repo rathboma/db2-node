@@ -49,9 +49,32 @@ export const DEFAULT_PACKAGES: PackageSet = {
   consistencyToken: 'SYSLVL01',
 }
 
+/**
+ * Large held-cursor CS packages of 385 sections, for Db2 for z/OS. IBM's
+ * JDBC driver uses SYSLH2xx there (its DB2Binder binds large packages only),
+ * and runs immediate statements in the last section, 385. Sites that ran
+ * the CLI bind (`ddcsmvs.lst`) have them too unless CLIPKG was 0. Seen in
+ * black-box runs; see rathboma/DB2-IBM-zos-dev-emulator research/jdbc-jcc.md.
+ */
+export const ZOS_PACKAGES: PackageSet = {
+  collection: 'NULLID',
+  packages: ['SYSLH200', 'SYSLH201', 'SYSLH202'],
+  sectionsPerPackage: 385,
+  consistencyToken: 'SYSLVL01',
+}
+
 /** The default packages in another collection (CLI `CURRENTPACKAGESET`). */
-export function packagesIn(collection: string): PackageSet {
-  return { ...DEFAULT_PACKAGES, collection }
+export function packagesIn(collection: string, base: PackageSet = DEFAULT_PACKAGES): PackageSet {
+  return { ...base, collection }
+}
+
+/**
+ * The packages for a server: large ones on Db2 for z/OS, small ones on LUW
+ * and IBM i (as IBM's drivers choose), in `collection` when one is given.
+ */
+export function packagesFor(product: string, collection?: string): PackageSet {
+  const base = product === 'ZOS' ? ZOS_PACKAGES : DEFAULT_PACKAGES
+  return collection ? packagesIn(collection, base) : base
 }
 
 /**

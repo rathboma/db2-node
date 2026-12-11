@@ -281,11 +281,13 @@ A `Session` is one authenticated DRDA conversation on one socket.
   default dynamic packages in collection `NULLID` (or `packageCollection`,
   CLI keyword `CURRENTPACKAGESET`; `packagesIn(collection)`) (`SYSSH200`-`SYSSH202`:
   small, cursors held over commit, cursor stability, consistency token
-  `SYSLVL01`, 65 sections each). `session.sections` is a `SectionPool` that
+  `SYSLVL01`, 65 sections each). On Db2 for z/OS it uses the large ones,
+  `SYSLH200`-`SYSLH202` with 385 sections each, as IBM's JDBC driver does
+  (`packagesFor(product, collection)` picks, after the handshake). `session.sections` is a `SectionPool` that
   hands a section to each prepared statement or open cursor and reuses the
-  lowest released one; `inUse` and `capacity` (194) are observable, and
+  lowest released one; `inUse` and `capacity` (194, or 1154 on z/OS) are observable, and
   running out is a `Db2Error` that says to close statements, not a server
-  failure. The last section (`SYSSH202` 65) is kept out of the pool for
+  failure. The last section (`SYSSH202` 65, `SYSLH202` 385) is kept out of the pool for
   `EXCSQLIMM`, which holds nothing once answered: requests run one at a time,
   so every queued immediate statement shares it. Isolation is chosen by
   package: Db2 binds the same packages per level (`SYSSH1xx` UR, `SYSSH2xx`
@@ -707,7 +709,7 @@ and the code path for each:
 | Character data | Unicode (1208/1200) | EBCDIC subsystem CCSIDs, or per column with MDD/SDA | job CCSID (often 37), 65535 for untagged columns |
 | NUMERIC | packed | packed | zoned decimal possible |
 | DATE/TIME format | ISO | install default (`DSNHDECP`) | job/connection default |
-| Dynamic SQL packages | `NULLID.SYSSHxyy`, bound at install | must be bound from a client (`db2 bind @ddcsmvs.lst` or JCC `DB2Binder`), often into a site collection | must be bound the same way (`@ddcs400.lst`), into library `NULLID` |
+| Dynamic SQL packages | `NULLID.SYSSHxyy`, bound at install | `SYSLHxyy` (385 sections), must be bound from a client (`db2 bind @ddcsmvs.lst` or JCC `DB2Binder`), often into a site collection | must be bound the same way (`@ddcs400.lst`), into library `NULLID` |
 | Database name | the database (8 chars) | location name (up to 16) | relational database name (up to 18, `WRKRDBDIRE`) |
 | Catalog | `SYSCAT` | `SYSIBM` | `QSYS2` |
 
@@ -715,8 +717,8 @@ and the code path for each:
   `server.hexFloat`) and only affect data the server sends: rows and
   SQLCAs. HFP is decoded in `types/hex-float.ts`; the driver itself always
   sends `QTDSQLX86` data (little-endian, IEEE) and the server converts.
-  `QTDSQL370` meaning hexadecimal floats is taken from DRDA's System/370
-  environment and has not been checked against a live z/OS server.
+  IBM's JDBC and CLI drivers both read `QTDSQL370` floats as hexadecimal
+  (checked black-box against a fake server), so the driver does too.
 - **SQLCA text** uses the server's single-byte CCSID; one without a codec
   falls back to EBCDIC 37 on a big-endian server and UTF-8 otherwise
   (`session/sqlca-codec.ts`), so SQLSTATEs stay readable and statements still
@@ -733,19 +735,46 @@ and the code path for each:
 - **Packages**: Db2 for z/OS and IBM i do not ship the CLI packages, so
   someone with BIND authority binds them once from a Db2 client. Sites that
   bind into their own collection set `packageCollection` (or
-  `CURRENTPACKAGESET=...`); the package names, the `SYSLVL01` token and 65
-  sections per package are the same. Without the packages, the first
-  statement fails with SQLCODE -805 (package not found).
+  `CURRENTPACKAGESET=...`). On z/OS the driver uses `SYSLH200`-`SYSLH202`
+  (385 sections), which both IBM's JDBC `DB2Binder` and the CLI bind create;
+  IBM i uses `SYSSH` (65 sections) like LUW. Without the packages, the
+  first statement fails with SQLCODE -805 (package not found).
+- **SQLAM level**: older z/OS levels agree to an SQLAM below 10. The
+  `SQLDARD` then has the DRDA 4 layout, without the SQLAM 10 fields, and
+  `parseSqldard` reads it by `session.sql.sqlam`.
+- **Unicode tables on z/OS** describe single-byte columns as CCSID 367
+  (US-ASCII), which the codec registry decodes as Latin-1. The z/OS catalog
+  is Unicode, while `SYSIBM.SYSDUMMY1` is EBCDIC.
+- **Cancel**: z/OS sends no interrupt token (`RDBINTTKN`), so `cancel()`
+  there closes the connection instead of interrupting the statement.
+- **Encrypted logins**: sites with `TCPALVER=SERVER_ENCRYPT` need AES
+  (security mechanism 9), which the driver lacks; use TLS with a plain
+  user and password there.
+- **IBM drivers' licence check**: right after connecting, IBM's own drivers
+  run a Db2 Connect licence check against z/OS and IBM i
+  (`DB2LIC.SYSLIC`). This driver does not, and needs no Db2 Connect licence.
 - **IBM i commitment control**: tables in a library that is not journaled
   refuse changes under any isolation level but *NONE (SQL7008). Schemas made
   with `CREATE SCHEMA` are journaled.
-- **Not handled yet**: client info (`SET CLIENT ...` is LUW syntax; z/OS and
-  IBM i use `SYSPROC.WLM_SET_CLIENT_INFO`), IBM i's `*NONE`/NC isolation,
+- **Client info** (`clientInfo`) goes as `SET CLIENT USERID|WRKSTNNAME|APPLNAME`
+  in `EXCSQLSET`, which IBM's drivers send to z/OS too.
+- **Not handled yet**: IBM i's `*NONE`/NC isolation,
   catalog queries (Beekeeper's job), and SQLCODE message text on z/OS.
 
 ### Testing against z/OS or IBM i
 
-There is no Docker image for either, so they are tested with a reduced suite
+**Emulator suite**: `pnpm test:emulator` runs `test/emulator/` against
+[db2-zos-emulator](https://github.com/rathboma/DB2-IBM-zos-dev-emulator), a
+DRDA server in Node (a dev dependency) that answers the way Db2 for z/OS
+does: EBCDIC DDM strings, `QTDSQL370` (big-endian, hexadecimal floats),
+EBCDIC subsystem CCSIDs and Unicode tables marked with MDD/SDA, `DSN`
+SQLCAs, -805 for unbound packages, SQLAM levels 7-10, the IBM i profile,
+and USA/EUR/JIS date formats. It stores data in `node:sqlite`, so it checks
+the wire format, not Db2's SQL. It runs in CI on every push. Its research
+notes (IBM docs, and black-box runs of IBM's JDBC and CLI drivers) are in
+the emulator's `research/` folder.
+
+There is no Docker image for a real z/OS or IBM i, so they are tested with a reduced suite
 (`test/remote/`) against a server you name: connect, DDL, inserts with
 literals and with parameters, a query over the common types, and an error.
 
@@ -886,6 +915,10 @@ server in Docker using [Testcontainers](https://node.testcontainers.org/):
 - Until the driver can run SQL, the harness seeds and creates schemas with IBM's
   `db2` command line processor inside the container (`runClp()`), and checks
   that the server answers with a hand-built `EXCSAT` probe.
+
+**Emulator suite**: `pnpm test:emulator` runs against a z/OS DRDA emulator
+with no Docker; see [Testing against z/OS or IBM
+i](#testing-against-zos-or-ibm-i).
 
 **Remote suite**: `pnpm test:remote` runs a reduced suite against a server
 named in `DB2_REMOTE`, for platforms without a Docker image; see [Testing

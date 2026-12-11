@@ -20,6 +20,8 @@ export {
   ISOLATION_LEVELS,
   checkIsolation,
   packagesIn,
+  packagesFor,
+  ZOS_PACKAGES,
 } from './sections'
 export type { IsolationLevel, PackageSet } from './sections'
 export { TransactionState } from './transaction-state'
