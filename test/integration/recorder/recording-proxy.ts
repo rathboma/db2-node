@@ -13,8 +13,11 @@ import type { HexChunk } from '../../helpers/hex-fixtures'
 
 export interface RecordingProxy {
   port: number
-  /** Conversations finished or in progress since the last call, one per connection. */
-  takeConversations(): HexChunk[][]
+  /**
+   * Conversations since the last call, one per connection. Waits up to
+   * `settleMs` for open connections to close, so the last reply is complete.
+   */
+  takeConversations(settleMs?: number): Promise<HexChunk[][]>
   close(): Promise<void>
 }
 
@@ -30,9 +33,13 @@ export async function startRecordingProxy(options: {
     const conversation = new Conversation()
     conversations.push(conversation)
     const upstream = net.connect(options.target)
+    let open = 2
     for (const s of [client, upstream]) {
       sockets.add(s)
-      s.on('close', () => sockets.delete(s))
+      s.on('close', () => {
+        sockets.delete(s)
+        if (--open === 0) conversation.markClosed()
+      })
     }
     client.on('data', (data: Buffer) => {
       conversation.add('send', data)
@@ -55,10 +62,12 @@ export async function startRecordingProxy(options: {
 
   return {
     port: (server.address() as net.AddressInfo).port,
-    takeConversations() {
-      const taken = conversations.map((c) => c.chunks()).filter((c) => c.length > 0)
+    async takeConversations(settleMs = 2_000) {
+      const current = conversations
       conversations = []
-      return taken
+      const timeout = new Promise((r) => setTimeout(r, settleMs).unref())
+      await Promise.race([Promise.all(current.map((c) => c.closed)), timeout])
+      return current.map((c) => c.chunks()).filter((c) => c.length > 0)
     },
     close() {
       for (const s of sockets) s.destroy()
@@ -70,6 +79,13 @@ export async function startRecordingProxy(options: {
 /** Turn-grouped bytes of one connection. */
 export class Conversation {
   private readonly turns: { direction: 'send' | 'recv'; parts: Buffer[] }[] = []
+  private resolveClosed!: () => void
+  /** Resolves once both sides of the connection have closed. */
+  readonly closed = new Promise<void>((resolve) => (this.resolveClosed = resolve))
+
+  markClosed(): void {
+    this.resolveClosed()
+  }
 
   add(direction: 'send' | 'recv', data: Buffer): void {
     const last = this.turns.at(-1)

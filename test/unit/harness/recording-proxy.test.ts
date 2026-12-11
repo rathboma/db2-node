@@ -44,11 +44,11 @@ describe('startRecordingProxy', () => {
     expect(await exchange('one')).toBe('re:one')
     expect(await exchange('two')).toBe('re:two')
 
-    const conversations = proxy.takeConversations()
+    const conversations = await proxy.takeConversations()
     expect(conversations.map((c) => c.map((t) => `${t.direction}:${t.bytes}`))).toEqual([
       ['send:one', 'recv:re:one'],
       ['send:two', 'recv:re:two'],
     ])
-    expect(proxy.takeConversations()).toEqual([])
+    expect(await proxy.takeConversations()).toEqual([])
   })
 })

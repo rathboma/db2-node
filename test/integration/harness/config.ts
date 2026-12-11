@@ -13,6 +13,7 @@ import { readFileSync } from 'node:fs'
  * (`servername` sets the TLS name to check, default localhost).
  */
 
+// CI reads this line with sed (.github/workflows/ci.yml): keep it on one line.
 export const DEFAULT_IMAGE = 'icr.io/db2_community/db2:11.5.9.0'
 
 /** Ports inside the container. */
@@ -89,7 +90,7 @@ export function parseTestUrl(value: string, profile: Db2Profile): Db2TestServer 
   const server: Db2TestServer = {
     profile,
     host: url.hostname.replace(/^\[(.*)\]$/, '$1'),
-    port: url.port ? Number(url.port) : DB2_PORT,
+    port: url.port ? Number(url.port) : DB2_PORT, // URL already validated it
     database,
     user: decodeURIComponent(url.username),
     password: decodeURIComponent(url.password),
@@ -97,6 +98,9 @@ export function parseTestUrl(value: string, profile: Db2Profile): Db2TestServer 
   const tlsPort = url.searchParams.get('tlsPort')
   if (tlsPort) {
     const caFile = url.searchParams.get('tlsCa')
+    if (!/^\d+$/.test(tlsPort) || Number(tlsPort) < 1 || Number(tlsPort) > 65535) {
+      throw new Error(`${urlVariable(profile)}: tlsPort must be a port number`)
+    }
     server.tls = {
       port: Number(tlsPort),
       servername: url.searchParams.get('servername') ?? 'localhost',

@@ -33,7 +33,9 @@ fi
 db2 update dbm cfg using SSL_SVR_KEYDB "$KDB" SSL_SVR_STASH "$DIR/server.sth" \
   SSL_SVR_LABEL "$LABEL" SSL_SVCENAME "$TLS_PORT"
 # With SSL_VERSIONS unset, 11.5 GSKit offers no cipher Node's OpenSSL accepts.
-db2 update dbm cfg using SSL_VERSIONS TLSV12,TLSV13
+# Older 11.5 fix packs do not know TLSV13: fall back to TLS 1.2 alone.
+db2 update dbm cfg using SSL_VERSIONS TLSV12,TLSV13 ||
+  db2 update dbm cfg using SSL_VERSIONS TLSV12
 db2 update dbm cfg using AUTHENTICATION "$AUTH"
 db2set DB2COMM=SSL,TCPIP
 db2stop force

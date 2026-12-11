@@ -68,7 +68,7 @@ CREATE TABLE DB2NODE.ALL_TYPES_NN (
 )@
 
 -- Row 1: all NULL. Row 2: typical values, including non-ASCII text.
--- Row 3: extremes (min/max integers, max precision decimals, empty strings).
+-- Row 3: extremes (min integers, large decimals, max DECFLOAT exponents, empty strings).
 INSERT INTO DB2NODE.ALL_TYPES (ID) VALUES (1)@
 
 INSERT INTO DB2NODE.ALL_TYPES VALUES (

@@ -339,17 +339,29 @@ pnpm fixtures:record                                # rewrite test/fixtures/reco
 - The first run pulls the image (about 1.5 GB compressed). After that a container
   is ready in about 80 seconds, then tests run.
 - `DB2_TEST_URL=db2://db2inst1:password@host:50000/TESTDB` uses an existing server
-  and starts nothing. Add `?tlsPort=50001&tlsCa=/path/ca.pem` for TLS tests, and
-  `DB2_TEST_URL_ENCRYPT` for the encrypt profile. Such servers are not seeded and
-  suites that need CLP are skipped; run the files in `test/integration/seed/` with
-  `db2 -td@ -f <file>` to seed one by hand.
+  for the default profile instead of starting a container. Add
+  `?tlsPort=50001&tlsCa=/path/ca.pem` for TLS tests (`&servername=` sets the name
+  the certificate is checked against, default `localhost`), and
+  `DB2_TEST_URL_ENCRYPT` for the encrypt profile; a requested profile without a
+  URL still gets a container. Such servers are not seeded, and suites that need
+  CLP (`describeWithClp()`) are skipped; run the files in `test/integration/seed/`
+  with `db2 -td@ -f <file>` to seed one by hand.
 - `DB2_TEST_IMAGE` overrides the image, for example another Db2 version.
 - The image is amd64 only. On Apple Silicon it needs Rosetta/emulation in Docker,
   or use `DB2_TEST_URL` with a remote server.
 - If a run is killed, Testcontainers' reaper removes the containers shortly after.
+- The recorder's proxy listens on all host interfaces while it runs, and CLP in
+  the container reaches it through `host.docker.internal`. A host firewall that
+  blocks traffic from Docker's bridge to the host makes recording fail with
+  "expected one connection".
+- The committed fixtures name the server level they came from in their header
+  (currently 11.5.8). CI records with the default image on every run and uploads
+  the result as the `recorded-fixtures` artifact.
 
 **CI** (GitHub Actions): lint, typecheck and unit tests on every push; integration
-tests on PRs and `main`, with the image cached between runs.
+tests (both profiles, plus the recorder) on PRs and `main`, with the image cached
+between runs. The integration job takes about 3 minutes: under a minute to pull
+or load the image, about 90 seconds for Db2 to start and the tests to run.
 
 **Debugging**: `DB2_NODE_TRACE=1` logs every DSS sent and received as annotated hex
 (code point names, lengths). Wireshark's DRDA dissector is the second opinion.

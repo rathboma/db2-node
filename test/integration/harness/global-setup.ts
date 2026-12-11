@@ -40,10 +40,15 @@ export default async function setup(project: TestProject): Promise<() => Promise
       log(`${profile}: Db2 ready at ${db2.server.host}:${db2.server.port} in ${seconds(t0)}`)
     }),
   )
-  const failed = results.find((r): r is PromiseRejectedResult => r.status === 'rejected')
-  if (failed) {
+  const failed = results.filter((r): r is PromiseRejectedResult => r.status === 'rejected')
+  if (failed.length > 0) {
     await stopAll()
-    throw failed.reason
+    throw failed.length === 1
+      ? failed[0]!.reason
+      : new AggregateError(
+          failed.map((f) => f.reason),
+          'several Db2 profiles failed to start',
+        )
   }
 
   project.provide('db2Servers', servers)

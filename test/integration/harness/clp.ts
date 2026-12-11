@@ -41,17 +41,15 @@ export async function execAsInstanceOwner(
 export async function runClp(
   server: Db2TestServer,
   sql: string,
-  { terminator = '@' }: { terminator?: string } = {},
+  { terminator = '@', echo = true }: { terminator?: string; echo?: boolean } = {},
 ): Promise<ClpResult> {
   if (!/^[@;!#$%]$/.test(terminator)) throw new Error(`unsupported terminator ${terminator}`)
   if (!/^[A-Za-z0-9_]+$/.test(server.database)) throw new Error(`unsafe database name`)
-  // Base64 keeps the SQL out of shell quoting.
-  const encoded = Buffer.from(sql, 'utf8').toString('base64')
   const file = `/tmp/db2node-clp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}.sql`
+  await writeContainerFile(server, file, sql)
   const script = [
-    `echo '${encoded}' | base64 -d > ${file}`,
     `db2 connect to ${server.database} > /dev/null || exit 8`,
-    `db2 -td${terminator} -s -v -f ${file}`,
+    `db2 -td${terminator} -s ${echo ? '-v ' : ''}-f ${file}`,
     'rc=$?',
     'db2 terminate > /dev/null',
     `rm -f ${file}`,
@@ -65,7 +63,25 @@ export async function runClp(
   return result
 }
 
-/** Run one query and return CLP's text output. */
+/** Run one query and return CLP's text output, without the SQL echoed. */
 export async function clpQuery(server: Db2TestServer, sql: string): Promise<string> {
-  return (await runClp(server, `${sql}@`)).output
+  return (await runClp(server, `${sql}@`, { echo: false })).output
+}
+
+/** Linux caps one exec argument at 128 KB, so large files go in pieces. */
+const ARG_CHUNK = 64 * 1024
+
+/** Write text to a file in the container. Base64 keeps it out of shell quoting. */
+async function writeContainerFile(server: Db2TestServer, file: string, text: string) {
+  const encoded = Buffer.from(text, 'utf8').toString('base64')
+  for (let i = 0; i < encoded.length || i === 0; i += ARG_CHUNK) {
+    const part = encoded.slice(i, i + ARG_CHUNK)
+    const result = await execAsInstanceOwner(server, `printf %s '${part}' >> ${file}.b64`)
+    if (result.exitCode !== 0) throw new Error(`could not write ${file}: ${result.output}`)
+  }
+  const decoded = await execAsInstanceOwner(
+    server,
+    `base64 -d ${file}.b64 > ${file} && rm ${file}.b64`,
+  )
+  if (decoded.exitCode !== 0) throw new Error(`could not decode ${file}: ${decoded.output}`)
 }

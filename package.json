@@ -49,7 +49,7 @@
     "test:watch": "vitest",
     "test:smoke": "node scripts/smoke.mjs && node scripts/smoke.cjs",
     "test:integration": "vitest run --config vitest.integration.config.ts",
-    "fixtures:record": "DB2_RECORD_FIXTURES=1 vitest run --config vitest.integration.config.ts test/integration/recorder"
+    "fixtures:record": "vitest run --config vitest.record.config.ts"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

@@ -12,10 +12,10 @@ import {
   TEST_USER,
 } from './config'
 import type { Db2Profile, Db2TestServer } from './config'
+import { waitForDrda } from './drda-probe'
 
 /** Name of the Docker host as seen from inside the container. */
 export const HOST_ALIAS = 'host.docker.internal'
-import { waitForDrda } from './drda-probe'
 
 const CONFIGURE_SCRIPT = path.join(
   path.dirname(fileURLToPath(import.meta.url)),
