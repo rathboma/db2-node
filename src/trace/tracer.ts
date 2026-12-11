@@ -5,7 +5,7 @@ export type TraceSink = (line: string) => void
 
 /**
  * `true` logs to stderr, a function receives each line, `false` turns tracing
- * off even when `DB2_NODE_TRACE` is set. Unset follows `DB2_NODE_TRACE=1`.
+ * off even when `BETTER_DB2_TRACE` is set. Unset follows `BETTER_DB2_TRACE=1`.
  */
 export type TraceOption = boolean | TraceSink
 
@@ -29,9 +29,9 @@ const stderrSink: TraceSink = (line) => {
   process.stderr.write(`${line}\n`)
 }
 
-/** Whether `DB2_NODE_TRACE` asks for tracing. */
+/** Whether `BETTER_DB2_TRACE` asks for tracing. */
 export function traceFromEnv(env: NodeJS.ProcessEnv = process.env): boolean {
-  const v = env.DB2_NODE_TRACE?.trim().toLowerCase()
+  const v = env.BETTER_DB2_TRACE?.trim().toLowerCase()
   return v !== undefined && v !== '' && v !== '0' && v !== 'false' && v !== 'off'
 }
 
@@ -44,11 +44,11 @@ export function createTracer(option?: TraceOption, env: NodeJS.ProcessEnv = proc
     enabled: true,
     bytes(direction, buf) {
       const arrow = direction === 'send' ? '>>' : '<<'
-      sink(`db2-js #${++seq} ${arrow} ${direction} ${buf.length} bytes`)
+      sink(`better-db2 #${++seq} ${arrow} ${direction} ${buf.length} bytes`)
       for (const line of formatDss(buf)) sink(`  ${line}`)
     },
     event(message) {
-      sink(`db2-js #${++seq} -- ${message}`)
+      sink(`better-db2 #${++seq} -- ${message}`)
     },
   }
 }

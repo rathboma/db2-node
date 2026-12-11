@@ -1,4 +1,4 @@
-# Developing db2-js
+# Developing better-db2
 
 How the code is laid out, how to run the tests, and the rules the code follows.
 
@@ -84,7 +84,7 @@ DB2_REMOTE_SCHEMA=MYLIB pnpm test:remote
 
 ## Protocol tracing
 
-`DB2_NODE_TRACE=1`, or the `trace` connect option, logs every message sent and received with code point names. Passwords and security tokens are always masked; SQL text and parameter values are not. Wireshark's DRDA dissector is a good second opinion.
+`BETTER_DB2_TRACE=1`, or the `trace` connect option, logs every message sent and received with code point names. Passwords and security tokens are always masked; SQL text and parameter values are not. Wireshark's DRDA dissector is a good second opinion.
 
 ## Releasing
 

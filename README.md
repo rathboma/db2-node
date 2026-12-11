@@ -1,8 +1,10 @@
-# db2-js
+# better-db2
 
 A Db2 driver for Node.js, written in pure TypeScript. No native code, no IBM client download, no compiler.
 
 It talks to Db2 directly over the network using DRDA, the same protocol IBM's own drivers use. That means it installs anywhere Node runs, and bundles cleanly into Electron apps like [Beekeeper Studio](https://github.com/beekeeper-studio/beekeeper-studio).
+
+Maintained by the [Beekeeper Studio](https://www.beekeeperstudio.io) team.
 
 > **Status:** not on npm yet. For now, [install it from GitHub](#install).
 
@@ -33,7 +35,7 @@ Until it's published to npm, install it from GitHub, pinned to a commit:
 
 ```json
 "dependencies": {
-  "db2-js": "git+https://github.com/rathboma/db2-node.git#<commit-sha>"
+  "better-db2": "git+https://github.com/rathboma/db2-node.git#<commit-sha>"
 }
 ```
 
@@ -42,7 +44,7 @@ It builds itself on install. With pnpm, allow it to run build scripts.
 ## Quick start
 
 ```ts
-import { connect } from 'db2-js'
+import { connect } from 'better-db2'
 
 const conn = await connect({
   host: 'localhost',
@@ -109,7 +111,7 @@ const { outParameters, resultSets } = await conn.call('CALL app.order_totals(?, 
 ### Connection pool
 
 ```ts
-import { createPool } from 'db2-js'
+import { createPool } from 'better-db2'
 
 const pool = createPool(
   { host: 'localhost', database: 'SAMPLE', user: 'db2inst1', password: 'secret' },
@@ -136,7 +138,7 @@ A cancelled query fails with `code: 'CANCELLED'`. On Db2 LUW the server stops th
 ### Errors
 
 ```ts
-import { Db2SqlError } from 'db2-js'
+import { Db2SqlError } from 'better-db2'
 
 try {
   await conn.query('SELECT * FROM nope')
@@ -157,7 +159,7 @@ Every type and method is in the API reference. Build it with `pnpm docs:api` (it
 
 IBM's official Node driver is [`ibm_db`](https://github.com/ibmdb/node-ibm_db). It's a native addon that wraps IBM's CLI/ODBC driver. It's mature and covers more ground, but it needs IBM's native client on every machine.
 
-|                                                                | db2-js                                               | ibm_db                                                                 |
+|                                                                | better-db2                                             | ibm_db                                                                 |
 | -------------------------------------------------------------- | ------------------------------------------------------ | ---------------------------------------------------------------------- |
 | Native code                                                    | ✅ None, pure TypeScript                               | Native addon plus IBM's CLI driver                                     |
 | Install                                                        | Plain JS package                                       | Downloads IBM's clidriver during `npm install`                         |
@@ -201,6 +203,10 @@ The `ibm_db` column comes from its [README](https://github.com/ibmdb/node-ibm_db
 ## Contributing
 
 See [DEVELOPMENT.md](DEVELOPMENT.md) for how the code is laid out, how to run the tests, and the code rules.
+
+## Built with AI
+
+This driver was built with the help of AI tools. It's tested against real Db2 servers, but please [report anything odd](https://github.com/rathboma/db2-node/issues).
 
 ## License
 

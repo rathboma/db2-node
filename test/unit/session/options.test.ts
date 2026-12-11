@@ -14,7 +14,7 @@ describe('normalizeOptions', () => {
       securityMechanism: 'auto',
       encryptionAlgorithm: 'auto',
       connectTimeout: 30000,
-      applicationName: 'db2-js',
+      applicationName: 'better-db2',
     })
     expect(o.password).toBe('s3cret')
     expect(o.types).toEqual({})

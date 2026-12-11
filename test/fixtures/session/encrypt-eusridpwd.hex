@@ -1,5 +1,5 @@
 # Connect with EUSRIDPWD to an AUTHENTICATION=SERVER_ENCRYPT instance.
-# Recorded from Db2 LUW 11.5.8 (ibmcom/db2:11.5.8.0) by the db2-js session.
+# Recorded from Db2 LUW 11.5.8 (ibmcom/db2:11.5.8.0) by the db2-node session.
 # The sent bytes hold a random correlation token and the client host name;
 # tests match replies, not requests. Credentials are masked with * bytes.
 

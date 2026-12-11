@@ -56,4 +56,4 @@ export default async function setup(project: TestProject): Promise<() => Promise
 }
 
 const seconds = (t0: number) => `${Math.round((Date.now() - t0) / 1000)}s`
-const log = (msg: string) => console.log(`[db2-js harness] ${msg}`)
+const log = (msg: string) => console.log(`[better-db2 harness] ${msg}`)

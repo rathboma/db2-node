@@ -1,8 +1,9 @@
 {
-  "name": "db2-js",
+  "name": "better-db2",
   "version": "0.0.0",
   "description": "Pure TypeScript Db2 driver. No native dependencies.",
   "license": "Apache-2.0",
+  "author": "Beekeeper Studio (https://www.beekeeperstudio.io)",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/rathboma/db2-node.git"
