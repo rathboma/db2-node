@@ -116,10 +116,10 @@ describe('connectSocket', () => {
     const lines: string[] = []
     const transport = await connectSocket({ host: '127.0.0.1', port, trace: (l) => lines.push(l) })
     await roundTrip(transport)
-    expect(lines[0]).toBe(`db2-node #1 -- connected to 127.0.0.1:${port}`)
-    expect(lines.filter((l) => l.startsWith('db2-node')).slice(1)).toEqual([
-      `db2-node #2 >> send ${request.length} bytes`,
-      `db2-node #3 << recv ${reply.length} bytes`,
+    expect(lines[0]).toBe(`better-db2 #1 -- connected to 127.0.0.1:${port}`)
+    expect(lines.filter((l) => l.startsWith('better-db2')).slice(1)).toEqual([
+      `better-db2 #2 >> send ${request.length} bytes`,
+      `better-db2 #3 << recv ${reply.length} bytes`,
     ])
   })
 

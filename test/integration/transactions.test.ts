@@ -190,7 +190,7 @@ describeWithProfile('default')('transactions and session settings', () => {
   it('sets the current schema, path and client info', async () => {
     const c = await open({
       currentSchema: schema,
-      clientInfo: { user: 'alice', workstation: 'ws-1', application: 'db2-node tests' },
+      clientInfo: { user: 'alice', workstation: 'ws-1', application: 'better-db2 tests' },
     })
     try {
       await c.execute('CREATE TABLE UNQUALIFIED (ID INTEGER)')
@@ -198,7 +198,7 @@ describeWithProfile('default')('transactions and session settings', () => {
       const mon =
         `UPDATE ${schema}.ONE SET ID = ID WHERE EXISTS (SELECT 1 FROM ` +
         'TABLE(MON_GET_CONNECTION(MON_GET_APPLICATION_HANDLE(), -1)) WHERE ' +
-        "CLIENT_USERID = 'alice' AND CLIENT_WRKSTNNAME = 'ws-1' AND CLIENT_APPLNAME = 'db2-node tests')"
+        "CLIENT_USERID = 'alice' AND CLIENT_WRKSTNNAME = 'ws-1' AND CLIENT_APPLNAME = 'better-db2 tests')"
       expect((await c.execute(mon)).rowCount).toBe(1)
       await c.setClientInfo({ application: "it's changed" })
       const appl = `UPDATE ${schema}.ONE SET ID = ID WHERE CURRENT CLIENT_APPLNAME = 'it''s changed' AND CURRENT CLIENT_USERID = 'alice'`

@@ -1,4 +1,4 @@
-# Using db2-node
+# Using better-db2
 
 A guide to the public API, with examples. Every type and method is also in the
 API reference (`pnpm docs:api` writes it to `docs/api/`).
@@ -20,7 +20,7 @@ API reference (`pnpm docs:api` writes it to `docs/api/`).
 ## Connecting
 
 ```ts
-import { connect } from 'db2-node'
+import { connect } from 'better-db2'
 
 const conn = await connect({
   host: 'db.example.com',
@@ -42,18 +42,18 @@ const conn = await connect(
 
 Useful options (see `ConnectOptions` for all of them):
 
-| Option                                       | Default          |                                                                                                                                                |
-| -------------------------------------------- | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ssl`                                        | `false`          | `true`, or Node TLS options (`ca`, `servername`, ...). String key `SECURITY=SSL`.                                                              |
-| `securityMechanism`                          | `'auto'`         | `'USRIDPWD'` (clear text, use with TLS) or `'EUSRIDPWD'` (encrypted). `auto` encrypts on plain TCP when the server allows it, else clear text. |
-| `encryptionAlgorithm`                        | `'auto'`         | Cipher for `EUSRIDPWD`: `'AES'` or `'DES'`. `auto` tries AES, then DES. String key `AUTHENTICATION=SERVER_ENCRYPT_AES`.                        |
-| `connectTimeout`                             | `30000`          | ms for the TCP/TLS connect, and again for the handshake.                                                                                       |
-| `signal`                                     |                  | An `AbortSignal` that cancels the connect.                                                                                                     |
-| `autocommit`                                 | `true`           | Commit after every statement.                                                                                                                  |
-| `isolation`                                  | `'CS'`           | `'UR'`, `'CS'`, `'RS'` or `'RR'`.                                                                                                              |
-| `currentSchema`, `currentPath`, `clientInfo` |                  | Applied right after connecting.                                                                                                                |
-| `types`                                      |                  | Type mapping for every query, see [below](#rows-columns-and-types).                                                                            |
-| `trace`                                      | `DB2_NODE_TRACE` | Protocol trace: `true` (stderr) or a function that gets each line. Never shows the password.                                                   |
+| Option                                       | Default            |                                                                                                                                                |
+| -------------------------------------------- | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ssl`                                        | `false`            | `true`, or Node TLS options (`ca`, `servername`, ...). String key `SECURITY=SSL`.                                                              |
+| `securityMechanism`                          | `'auto'`           | `'USRIDPWD'` (clear text, use with TLS) or `'EUSRIDPWD'` (encrypted). `auto` encrypts on plain TCP when the server allows it, else clear text. |
+| `encryptionAlgorithm`                        | `'auto'`           | Cipher for `EUSRIDPWD`: `'AES'` or `'DES'`. `auto` tries AES, then DES. String key `AUTHENTICATION=SERVER_ENCRYPT_AES`.                        |
+| `connectTimeout`                             | `30000`            | ms for the TCP/TLS connect, and again for the handshake.                                                                                       |
+| `signal`                                     |                    | An `AbortSignal` that cancels the connect.                                                                                                     |
+| `autocommit`                                 | `true`             | Commit after every statement.                                                                                                                  |
+| `isolation`                                  | `'CS'`             | `'UR'`, `'CS'`, `'RS'` or `'RR'`.                                                                                                              |
+| `currentSchema`, `currentPath`, `clientInfo` |                    | Applied right after connecting.                                                                                                                |
+| `types`                                      |                    | Type mapping for every query, see [below](#rows-columns-and-types).                                                                            |
+| `trace`                                      | `BETTER_DB2_TRACE` | Protocol trace: `true` (stderr) or a function that gets each line. Never shows the password.                                                   |
 
 ## Running SQL
 
@@ -81,7 +81,7 @@ number of rows changed), so a SQL editor can send whatever the user typed to it.
 Parameter types come from the statement's description. To force one, use `typed()`:
 
 ```ts
-import { typed } from 'db2-node'
+import { typed } from 'better-db2'
 await conn.execute('UPDATE app.prices SET amount = ?', [
   typed('DECIMAL', '1.50', { precision: 9, scale: 2 }),
 ])
@@ -205,7 +205,7 @@ arrive already decoded with the row.
 ```ts
 import { createWriteStream } from 'node:fs'
 import { pipeline } from 'node:stream/promises'
-import { LobStream } from 'db2-node'
+import { LobStream } from 'better-db2'
 
 for await (const row of conn.stream('SELECT id, photo FROM app.photos', { lobs: 'stream' })) {
   if (row.PHOTO instanceof LobStream) {
@@ -296,7 +296,7 @@ cannot be opened with `cursor()` or `stream()`.
 round trip (`rowsPerRequest`):
 
 ```ts
-import { Db2BatchError } from 'db2-node'
+import { Db2BatchError } from 'better-db2'
 try {
   const { rowCounts } = await conn.executeBatch('INSERT INTO app.items VALUES (?, ?)', [
     [1, 'apple'],
@@ -346,7 +346,7 @@ await conn.rollback() // or conn.commit()
 `createPool()` takes the same options as `connect()`, plus pool settings:
 
 ```ts
-import { createPool } from 'db2-node'
+import { createPool } from 'better-db2'
 
 const pool = createPool(
   { host: 'localhost', database: 'SAMPLE', user: 'db2inst1', password: 'secret' },
@@ -390,7 +390,7 @@ throw `TypeError` or `RangeError` before anything is sent. SQL failures are
 `Db2SqlError`:
 
 ```ts
-import { Db2SqlError } from 'db2-node'
+import { Db2SqlError } from 'better-db2'
 try {
   await conn.execute('INSERT INTO app.items VALUES (1, ?)', ['dup'])
 } catch (err) {

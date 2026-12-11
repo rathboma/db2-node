@@ -2,7 +2,7 @@
   "$schema": "https://typedoc.org/schema.json",
   "entryPoints": ["src/index.ts"],
   "out": "docs/api",
-  "name": "db2-node",
+  "name": "better-db2",
   "readme": "none",
   "excludeInternal": true,
   "excludePrivate": true,

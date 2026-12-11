@@ -12,8 +12,8 @@ describe('traceFromEnv', () => {
     ['off', false],
     ['', false],
     [undefined, false],
-  ])('DB2_NODE_TRACE=%s -> %s', (value, expected) => {
-    expect(traceFromEnv({ DB2_NODE_TRACE: value })).toBe(expected)
+  ])('BETTER_DB2_TRACE=%s -> %s', (value, expected) => {
+    expect(traceFromEnv({ BETTER_DB2_TRACE: value })).toBe(expected)
   })
 })
 
@@ -33,23 +33,23 @@ describe('createTracer', () => {
     tracer.bytes('send', dss(ddm(0x1041)))
     tracer.bytes('recv', dss(ddm(0x1443), { type: 2 }))
     expect(lines).toEqual([
-      'db2-node #1 -- connect localhost:50000',
-      'db2-node #2 >> send 10 bytes',
+      'better-db2 #1 -- connect localhost:50000',
+      'better-db2 #2 >> send 10 bytes',
       '  RQSDSS corr=1 len=10 @0000',
       "    X'1041' len=4 @0006",
-      'db2-node #3 << recv 10 bytes',
+      'better-db2 #3 << recv 10 bytes',
       '  RPYDSS corr=1 len=10 @0000',
       "    X'1443' len=4 @0006",
     ])
   })
 
-  it('logs to stderr when DB2_NODE_TRACE is set', () => {
+  it('logs to stderr when BETTER_DB2_TRACE is set', () => {
     const write = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
-    createTracer(undefined, { DB2_NODE_TRACE: '1' }).event('hello')
-    expect(write).toHaveBeenCalledWith('db2-node #1 -- hello\n')
+    createTracer(undefined, { BETTER_DB2_TRACE: '1' }).event('hello')
+    expect(write).toHaveBeenCalledWith('better-db2 #1 -- hello\n')
   })
 
   it('lets trace: false override the environment', () => {
-    expect(createTracer(false, { DB2_NODE_TRACE: '1' }).enabled).toBe(false)
+    expect(createTracer(false, { BETTER_DB2_TRACE: '1' }).enabled).toBe(false)
   })
 })

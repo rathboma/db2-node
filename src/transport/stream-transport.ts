@@ -7,7 +7,7 @@ import { DssFrameSplitter } from './frame-splitter'
 import type { ReadFrameOptions, Transport } from './types'
 
 export interface StreamTransportOptions {
-  /** The connection's `trace` option. Unset follows `DB2_NODE_TRACE`. */
+  /** The connection's `trace` option. Unset follows `BETTER_DB2_TRACE`. */
   trace?: TraceOption
   /** Largest DSS accepted from the server, continuation segments included. */
   maxFrameBytes?: number
