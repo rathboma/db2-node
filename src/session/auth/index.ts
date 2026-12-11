@@ -1,4 +1,7 @@
 // Security mechanisms: choosing one and encrypting credentials.
-export { EusridpwdKeyAgreement, desCbcEncrypt } from './eusridpwd'
-export { fallbackSecMec, firstSecMec } from './mechanism'
-export type { ImplementedSecMec } from './mechanism'
+export { DhKeyPair } from './dh'
+export type { DhGroup } from './dh'
+export { EusridpwdKeyAgreement, aesCbcEncrypt, aesKey, desCbcEncrypt } from './eusridpwd'
+export type { EncryptionAlgorithmCode } from './eusridpwd'
+export { accepts, nextProposal, proposals } from './mechanism'
+export type { ImplementedSecMec, MechanismOptions, Proposal } from './mechanism'

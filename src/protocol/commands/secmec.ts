@@ -31,3 +31,22 @@ export function secMecName(secmec: number): string {
   const name = NAMES.get(secmec)
   return name ? `${name} (${secmec})` : String(secmec)
 }
+
+/**
+ * DDM: encryption algorithm (ENCALG, X'1909') for the encrypted mechanisms,
+ * sent in ACCSEC and echoed in ACCSECRD. Without it a server assumes DES.
+ */
+export const EncAlg = {
+  /** 56-bit DES with a 256-bit Diffie-Hellman key. */
+  DES: 1,
+  /** 256-bit AES with a 512-bit Diffie-Hellman key. */
+  AES: 2,
+} as const
+
+const ENCALG_NAMES = new Map<number, string>(Object.entries(EncAlg).map(([k, v]) => [v, k]))
+
+/** `AES (2)`, or just the number for an unknown algorithm. */
+export function encAlgName(encalg: number): string {
+  const name = ENCALG_NAMES.get(encalg)
+  return name ? `${name} (${encalg})` : String(encalg)
+}

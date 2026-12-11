@@ -100,8 +100,18 @@ describeWithProfile('encrypt')('connect (AUTHENTICATION=SERVER_ENCRYPT)', () => 
     await connectAndClose(options('encrypt', { securityMechanism: 'EUSRIDPWD' }))
   })
 
-  it('uses EUSRIDPWD in auto mode', async () => {
-    await connectAndClose(options('encrypt'))
+  it('uses EUSRIDPWD with AES in auto mode', async () => {
+    const lines: string[] = []
+    await connectAndClose(options('encrypt', { trace: (line) => void lines.push(line) }))
+    // Db2 takes AES with SERVER_ENCRYPT, so auto needs no second ACCSEC.
+    expect(lines.join('\n')).not.toMatch(/refused the security mechanism/)
+  })
+
+  it('connects with AES and with DES when asked for each', async () => {
+    await connectAndClose(options('encrypt', { encryptionAlgorithm: 'AES' }))
+    await connectAndClose(
+      options('encrypt', { securityMechanism: 'EUSRIDPWD', encryptionAlgorithm: 'DES' }),
+    )
   })
 
   it('rejects a wrong password sent encrypted', async () => {

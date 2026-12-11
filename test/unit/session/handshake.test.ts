@@ -69,17 +69,45 @@ describe('connect handshake against recorded Db2 11.5 replies', () => {
     const session = await opening
     expect(server.done()).toBe(true)
     expect(session.server.productId).toBe('SQL11058')
+    // auto proposed EUSRIDPWD with AES first: a 64-byte key and ENCALG 2.
     const accsec = sentParams(server.sent[0]!, CP.ACCSEC)
-    expect(accsec.find((p) => p.codePoint === CP.SECTKN)?.data.length).toBe(32)
+    expect(accsec.find((p) => p.codePoint === CP.SECTKN)?.data.length).toBe(64)
+    expect(accsec.find((p) => p.codePoint === CP.ENCALG)?.data).toEqual(Buffer.from([0, 2]))
   })
 
-  it('connects with EUSRIDPWD and sends no clear-text credentials', async () => {
-    const { server, opening } = await run('encrypt-eusridpwd', { securityMechanism: 'EUSRIDPWD' })
+  it('connects with EUSRIDPWD and DES and sends no clear-text credentials', async () => {
+    const { server, opening } = await run('encrypt-eusridpwd', {
+      securityMechanism: 'EUSRIDPWD',
+      encryptionAlgorithm: 'DES',
+    })
     await opening
+    // DES is what servers assume, so ACCSEC names no ENCALG.
+    const accsec = sentParams(server.sent[0]!, CP.ACCSEC)
+    expect(accsec.find((p) => p.codePoint === CP.SECTKN)?.data.length).toBe(32)
+    expect(accsec.some((p) => p.codePoint === CP.ENCALG)).toBe(false)
     const secchk = sentParams(server.sent[1]!, CP.SECCHK)
     expect(secchk.map((p) => p.codePoint)).toEqual([CP.SECMEC, CP.RDBNAM, CP.SECTKN, CP.SECTKN])
     // DES-CBC with PKCS#5 padding: 8 bytes of user id become 16 bytes.
     expect(secchk[2]!.data.length).toBe(16)
+  })
+
+  it('connects with EUSRIDPWD and AES by default', async () => {
+    const { server, opening } = await run('encrypt-aes')
+    const session = await opening
+    expect(server.done()).toBe(true)
+    expect(session.server.productId).toBe('SQL11058')
+    const accsec = sentParams(server.sent[0]!, CP.ACCSEC)
+    expect(accsec.find((p) => p.codePoint === CP.SECTKN)?.data.length).toBe(64)
+    expect(accsec.find((p) => p.codePoint === CP.ENCALG)?.data).toEqual(Buffer.from([0, 2]))
+    const secchk = sentParams(server.sent[1]!, CP.SECCHK)
+    expect(secchk.map((p) => p.codePoint)).toEqual([CP.SECMEC, CP.RDBNAM, CP.SECTKN, CP.SECTKN])
+    // AES-CBC with PKCS#7 padding: 8 bytes of user id become 16 bytes.
+    expect(secchk[2]!.data.length).toBe(16)
+    const ebcdic = getCodec(500)
+    for (const bytes of server.sent) {
+      expect(bytes.includes(ebcdic.encode('password'))).toBe(false)
+      expect(bytes.includes(ebcdic.encode('db2inst1'))).toBe(false)
+    }
   })
 
   it('does not fall back when the caller chose the mechanism', async () => {

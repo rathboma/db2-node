@@ -246,13 +246,13 @@ A `Session` is one authenticated DRDA conversation on one socket.
   listeners run asynchronously, so one that throws cannot hide the error.
 - **Options** (`options.ts`, `connection-string.ts`): `host`, `port` (50000),
   `database`, `user`, `password`, `ssl` (`true` or TLS settings),
-  `securityMechanism`, `connectTimeout`, `keepAlive`, `applicationName`
+  `securityMechanism`, `encryptionAlgorithm`, `connectTimeout`, `keepAlive`, `applicationName`
   (EXTNAM), `trace`, `signal`, plus `autocommit`, `isolation`,
   `currentSchema`, `currentPath`, `clientInfo` (`user`, `workstation`,
   `application`) and `packageCollection`. The normalised password is not enumerable and
   `toString()` hides it. CLI-style strings use the keywords `DATABASE`,
   `HOSTNAME`, `PORT`, `UID`, `PWD`, `PROTOCOL=TCPIP`, `SECURITY=SSL`,
-  `SSLServerCertificate` (a CA file), `AUTHENTICATION=SERVER|SERVER_ENCRYPT`,
+  `SSLServerCertificate` (a CA file), `AUTHENTICATION=SERVER|SERVER_ENCRYPT|SERVER_ENCRYPT_AES`,
   `CONNECTTIMEOUT` (seconds), `APPNAME`, `AUTOCOMMIT` (0/1), `TXNISOLATION`
   (1 UR, 2 CS, 4 RS, 8 RR), `CURRENTSCHEMA`, `CURRENTFUNCTIONPATH` (schema
   names read as SQL does: upper case unless in double quotes),
@@ -264,6 +264,8 @@ A `Session` is one authenticated DRDA conversation on one socket.
 - **Authentication** (`auth/`): `auto` (the default) proposes EUSRIDPWD on plain
   TCP (or TLS with `rejectUnauthorized: false`) and USRIDPWD inside verified
   TLS, then follows the mechanism list the server sends back when it refuses.
+  EUSRIDPWD tries AES before DES (`encryptionAlgorithm: 'auto'`) and moves to
+  DES only when the server refuses AES; `'AES'` or `'DES'` pins the cipher.
   Db2's default `AUTHENTICATION=SERVER` refuses EUSRIDPWD, so `auto` on plain
   TCP then sends the password in clear text, as IBM's own clients do; the
   trace says so. Use TLS to protect it. An explicitly chosen mechanism is
@@ -624,6 +626,9 @@ mechanism). What Db2 LUW 11.5 does, from recorded traffic:
 - With `AUTHENTICATION=SERVER` it accepts USRIDPWD (3) and lists 3 and 5 when
   refusing EUSRIDPWD; with `SERVER_ENCRYPT` it lists 7, 9 and 10 and offers
   `ENCALG` (X'1909') 1 (DES) and 2 (AES).
+- With `SERVER_ENCRYPT` it takes EUSRIDPWD with AES whatever
+  `ALTERNATE_AUTH_ENC` says. With `ALTERNATE_AUTH_ENC` `AES_ONLY` or `AES_CMP`
+  it refuses DES with SECCHKCD X'1B', listing 7, 9 and 10 and `ENCALG` 2.
 - A wrong password is SECCHKCD X'0F', an unknown user X'0A', and a missing
   database RDBNFNRM in reply to ACCSEC.
 - ACCRDBRM carries `TYPDEFNAM QTDSQLX86`, the CCSIDs asked for in `TYPDEFOVR`
@@ -631,12 +636,34 @@ mechanism). What Db2 LUW 11.5 does, from recorded traffic:
   connect tokens follows it.
 
 Security mechanisms: `USRIDPWD` (3) sends the password in clear text, so use it
-with TLS. `EUSRIDPWD` (9) agrees a key with Diffie-Hellman over DRDA's fixed
-256-bit group (computed with BigInt, as OpenSSL 3 refuses groups that small)
-and encrypts the user id and password with DES-CBC. OpenSSL 3 only has DES in
-its legacy provider, so the driver runs 3DES-EDE with the key repeated, which
-is single DES. AES (`ENCALG` 2, for servers set to `ALTERNATE_AUTH_ENC
-AES_ONLY`) is not implemented yet.
+with TLS. `EUSRIDPWD` (9) agrees a key with anonymous Diffie-Hellman and sends
+the user id and password encrypted in CBC mode. `ACCSEC`'s `ENCALG` picks the
+cipher; a server assumes DES without one, so the driver sends it only for AES.
+
+| | DES (`ENCALG` 1) | AES (`ENCALG` 2) |
+| --- | --- | --- |
+| DH group | DRDA's fixed 256-bit prime | a fixed 512-bit prime (`auth/eusridpwd.ts`) |
+| `SECTKN` | 32 bytes | 64 bytes |
+| Key | middle 8 bytes of the shared secret | SHA-1 of each 32-byte half of the secret, the two digests overlapped by 8 bytes (XORed there) |
+| IV | middle 8 bytes of the server's token | middle 16 bytes of the server's token |
+| Cipher | DES-CBC, PKCS#5 | AES-256-CBC, PKCS#7 |
+
+Both groups are computed with BigInt, as OpenSSL 3 refuses the 256-bit one.
+OpenSSL 3 only has DES in its legacy provider, so the driver runs 3DES-EDE with
+the key repeated, which is single DES. The AES group, key and IV derivation
+were found by watching IBM's JDBC driver (`encryptionAlgorithm=2`) through the
+Java crypto API, with no decompiling, and checked against Db2 11.5.8; a unit
+test holds that connect's values as a known answer. The Diffie-Hellman
+exchange is anonymous, so neither cipher stops an active attacker: TLS is the
+real protection.
+
+Not implemented (#38): Kerberos (`KERSEC`, 11) and security plugins (`PLGIN`,
+15) need tickets or tokens from the operating system (GSS-API, SSPI) or a
+KDC, which a dependency-free driver cannot get by itself; a hook that takes a
+token from the caller is the likely route. The mechanisms that also encrypt
+data (`EUSRIDDTA`, `EUSRPWDDTA`, 12 and 13) use DES only, which TLS replaces,
+and the strong password substitute (`USRSSBPWD`, 8) is an Apache Derby
+mechanism that Db2 does not offer.
 
 ## Data types
 
@@ -754,8 +781,8 @@ and the code path for each:
 - **Cancel**: z/OS sends no interrupt token (`RDBINTTKN`), so `cancel()`
   there closes the connection instead of interrupting the statement.
 - **Encrypted logins**: sites with `TCPALVER=SERVER_ENCRYPT` need AES
-  (security mechanism 9), which the driver lacks; use TLS with a plain
-  user and password there.
+  (security mechanism 9 with `ENCALG` 2), which `auto` proposes first. It
+  is checked against Db2 LUW only; no z/OS capture confirms it yet.
 - **IBM drivers' licence check**: right after connecting, IBM's own drivers
   run a Db2 Connect licence check against z/OS and IBM i
   (`DB2LIC.SYSLIC`). This driver does not, and needs no Db2 Connect licence.

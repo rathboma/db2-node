@@ -15,6 +15,15 @@ export type SecurityMechanism =
   /** User id and password encrypted with a Diffie-Hellman key (DDM EUSRIDPWD, 9). */
   | 'EUSRIDPWD'
 
+/** Cipher for EUSRIDPWD. */
+export type EncryptionAlgorithm =
+  /** AES, then DES if the server refuses it. */
+  | 'auto'
+  /** 256-bit AES with a 512-bit Diffie-Hellman key (ENCALG 2), as IBM's drivers send for `encryptionAlgorithm=2`. */
+  | 'AES'
+  /** 56-bit DES with a 256-bit Diffie-Hellman key (ENCALG 1): weak, for servers without AES. */
+  | 'DES'
+
 /** Options for opening a connection. */
 export interface ConnectOptions {
   host: string
@@ -28,6 +37,8 @@ export interface ConnectOptions {
   ssl?: boolean | TlsOptions
   /** Default `auto`. */
   securityMechanism?: SecurityMechanism
+  /** Cipher for encrypted credentials (EUSRIDPWD). Default `auto`. */
+  encryptionAlgorithm?: EncryptionAlgorithm
   /** Milliseconds for the TCP and TLS connect, and again for the handshake. 0 waits forever. Default 30000. */
   connectTimeout?: number
   /** Abort the connect attempt. */
@@ -110,6 +121,7 @@ export const DEFAULT_PORT = 50000
 export const DEFAULT_CONNECT_TIMEOUT = 30_000
 export const DEFAULT_APPLICATION_NAME = 'db2-node'
 const MECHANISMS: readonly SecurityMechanism[] = ['auto', 'USRIDPWD', 'EUSRIDPWD']
+const ALGORITHMS: readonly EncryptionAlgorithm[] = ['auto', 'AES', 'DES']
 /**
  * DDM: RDBNAM may be up to 255 bytes from SQLAM 8, but PKGNAMCSN in its fixed
  * form (all the driver sends) holds 18. Db2 LUW names are at most 8 characters.
@@ -134,10 +146,6 @@ export function normalizeOptions(options: ConnectOptions): NormalizedOptions {
   if (!Number.isFinite(connectTimeout) || connectTimeout < 0) {
     throw new RangeError('connectTimeout must be a number of milliseconds, 0 or more')
   }
-  const securityMechanism = options.securityMechanism ?? 'auto'
-  if (!MECHANISMS.includes(securityMechanism)) {
-    throw new RangeError(`securityMechanism must be one of ${MECHANISMS.join(', ')}`)
-  }
   const ssl = options.ssl === true ? {} : options.ssl || false
   if (ssl !== false && typeof ssl !== 'object')
     throw new TypeError('ssl must be a boolean or TLS options')
@@ -150,7 +158,7 @@ export function normalizeOptions(options: ConnectOptions): NormalizedOptions {
     database,
     user,
     ssl,
-    securityMechanism,
+    ...security(options),
     connectTimeout,
     keepAlive: options.keepAlive ?? true,
     applicationName,
@@ -165,6 +173,20 @@ export function normalizeOptions(options: ConnectOptions): NormalizedOptions {
     [inspect.custom]: hidden(() => redacted(out)),
   })
   return out
+}
+
+function security(
+  options: ConnectOptions,
+): Pick<NormalizedOptions, 'securityMechanism' | 'encryptionAlgorithm'> {
+  const securityMechanism = options.securityMechanism ?? 'auto'
+  if (!MECHANISMS.includes(securityMechanism)) {
+    throw new RangeError(`securityMechanism must be one of ${MECHANISMS.join(', ')}`)
+  }
+  const encryptionAlgorithm = options.encryptionAlgorithm ?? 'auto'
+  if (!ALGORITHMS.includes(encryptionAlgorithm)) {
+    throw new RangeError(`encryptionAlgorithm must be one of ${ALGORITHMS.join(', ')}`)
+  }
+  return { securityMechanism, encryptionAlgorithm }
 }
 
 /** A copy that is safe to log: no password, and no TLS key, passphrase or client certificate. */

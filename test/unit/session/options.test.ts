@@ -12,6 +12,7 @@ describe('normalizeOptions', () => {
       port: 50000,
       ssl: false,
       securityMechanism: 'auto',
+      encryptionAlgorithm: 'auto',
       connectTimeout: 30000,
       applicationName: 'db2-node',
     })
@@ -113,6 +114,10 @@ describe('parseConnectionString', () => {
       applicationName: 'bks',
     })
     expect(parseConnectionString('AUTHENTICATION=server').securityMechanism).toBe('USRIDPWD')
+    expect(parseConnectionString('AUTHENTICATION=SERVER_ENCRYPT_AES')).toEqual({
+      securityMechanism: 'EUSRIDPWD',
+      encryptionAlgorithm: 'AES',
+    })
   })
 
   it.each([
@@ -186,6 +191,15 @@ describe('normalizeOptions session settings', () => {
       clientInfo: undefined,
       packageCollection: 'NULLID',
     })
+  })
+
+  it('checks the encryption algorithm', () => {
+    expect(normalizeOptions({ ...base, encryptionAlgorithm: 'DES' }).encryptionAlgorithm).toBe(
+      'DES',
+    )
+    expect(() =>
+      normalizeOptions({ ...base, encryptionAlgorithm: 'aes' as unknown as 'AES' }),
+    ).toThrow(/encryptionAlgorithm must be one of auto, AES, DES/)
   })
 
   it('takes another package collection, from options or CURRENTPACKAGESET', () => {
