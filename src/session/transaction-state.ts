@@ -8,8 +8,9 @@ import type { ReplyCollector } from '../protocol/dss'
  * sent.
  *
  * Db2 sends RDBUPDRM with the first statement that changes the database in
- * a unit of work, and ENDUOWRM when the unit of work ends (RDBCMM,
- * RDBRLLBCK, or a COMMIT or ROLLBACK statement). Reads open a unit of work
+ * a unit of work, ENDUOWRM when the unit of work ends (RDBCMM, RDBRLLBCK,
+ * or a COMMIT or ROLLBACK statement), and ABNUOWRM when the server rolls it
+ * back itself (deadlock or lock timeout, SQLCODE -911). Reads open a unit of work
  * too but send neither, so `uncommittedUpdates` says whether there is work
  * a rollback would lose, not whether locks are held.
  */
@@ -35,18 +36,22 @@ export class TransactionState {
     return this.updated
   }
 
-  /** How many units of work the server has reported ended (ENDUOWRM) on this session. */
+  /**
+   * How many units of work the server has reported ended (ENDUOWRM or
+   * ABNUOWRM) on this session. The transaction helper compares it to tell
+   * whether its unit of work is still the one it started.
+   */
   get endedUnitsOfWork(): number {
     return this.ends
   }
 
-  /** Follow RDBUPDRM and ENDUOWRM in a reply chain, in arrival order. */
+  /** Follow RDBUPDRM, ENDUOWRM and ABNUOWRM in a reply chain, in arrival order. */
   observe(collector: ReplyCollector): void {
     for (const dss of collector.all) {
       if (dss.type !== DssType.REPLY) continue
       for (const obj of readDdmObjects(dss.payload)) {
         if (obj.codePoint === CP.RDBUPDRM) this.updated = true
-        else if (obj.codePoint === CP.ENDUOWRM) {
+        else if (obj.codePoint === CP.ENDUOWRM || obj.codePoint === CP.ABNUOWRM) {
           this.updated = false
           this.ends++
         }

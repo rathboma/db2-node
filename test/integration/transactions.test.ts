@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, it } from 'vitest'
-import { Db2ReplyError, Db2SqlError, connect } from '../../src'
+import { Db2Error, Db2SqlError, connect } from '../../src'
 import type { ConnectOptions, Connection } from '../../src'
 import { describeWithProfile, getDb2Server, suiteSchemaName } from './harness/server'
 
@@ -101,8 +101,8 @@ describeWithProfile('default')('transactions and session settings', () => {
         await tx.execute('COMMIT')
       })
       .catch((e) => e)
-    expect(err).toBeInstanceOf(Db2ReplyError)
-    expect(err).toMatchObject({ reply: 'CMMRQSRM', sqlcode: -426 })
+    expect(err).toBeInstanceOf(Db2SqlError)
+    expect(err).toMatchObject({ reply: 'CMMRQSRM', sqlcode: -426, sqlstate: '2D528' })
     expect(await visible('ID = 12')).toBe(0)
     // Outside a transaction, COMMIT as SQL text works.
     await conn.setAutocommit(false)
@@ -110,6 +110,32 @@ describeWithProfile('default')('transactions and session settings', () => {
     await conn.execute('COMMIT')
     await conn.setAutocommit(true)
     expect(await visible('ID = 13')).toBe(1)
+  })
+
+  it('does not commit after the server rolled back on a lock timeout', async () => {
+    await conn.execute(`INSERT INTO ${table()} VALUES (40, 'locked')`)
+    await conn.setAutocommit(false)
+    try {
+      await conn.execute(`UPDATE ${table()} SET NOTE = 'mine' WHERE ID = 40`)
+      await other.execute('SET CURRENT LOCK TIMEOUT 1')
+      let timeout: unknown
+      const err = await other
+        .transaction(async (tx) => {
+          await tx.execute(`INSERT INTO ${table()} VALUES (41, 'before the timeout')`)
+          timeout = await tx
+            .execute(`UPDATE ${table()} SET NOTE = 'theirs' WHERE ID = 40`)
+            .catch((e) => e)
+          await other.execute(`INSERT INTO ${table()} VALUES (42, 'after the timeout')`)
+        })
+        .catch((e) => e)
+      expect(timeout).toMatchObject({ code: 'ROLLED_BACK', sqlcode: -911, reply: 'ABNUOWRM' })
+      expect(err).toBeInstanceOf(Db2Error)
+      expect(err.message).toMatch(/rolled back the transaction/)
+    } finally {
+      await conn.rollback()
+      await conn.setAutocommit(true)
+    }
+    expect(await visible('ID IN (41, 42)')).toBe(0)
   })
 
   it('commits and rolls back with autocommit off', async () => {

@@ -200,6 +200,8 @@ describe('normalizeOptions session settings', () => {
     [{ autocommit: 'no' }, /autocommit/],
     [{ isolation: 'NC' }, /isolation/],
     [{ currentSchema: 5 }, /currentSchema/],
+    [{ currentSchema: '' }, /currentSchema/],
+    [{ currentPath: [] }, /currentPath/],
     [{ currentPath: 'A' }, /currentPath/],
     [{ currentPath: ['A', ''] }, /currentPath/],
     [{ clientInfo: 'x' }, /clientInfo/],

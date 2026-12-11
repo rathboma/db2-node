@@ -205,8 +205,10 @@ A `Session` is one authenticated DRDA conversation on one socket.
   `CONNECTTIMEOUT` (seconds), `APPNAME`, `AUTOCOMMIT` (0/1), `TXNISOLATION`
   (1 UR, 2 CS, 4 RS, 8 RR), `CURRENTSCHEMA`, `CURRENTFUNCTIONPATH` (schema
   names read as SQL does: upper case unless in double quotes),
-  `CLIENTUSERID`, `CLIENTWRKSTNNAME` and `CLIENTAPPLNAME`; `{...}` quotes a
-  value holding `;`, and an unknown keyword throws.
+  `CLIENTUSERID`, `CLIENTWRKSTNNAME` and `CLIENTAPPLNAME` (client info:
+  `CLIENTAPPLNAME` sets CLIENT_APPLNAME, while `APPNAME` sets EXTNAM); a
+  quoted path name cannot hold a comma. `{...}` quotes a value holding `;`,
+  and an unknown keyword throws.
 - **Authentication** (`auth/`): `auto` (the default) proposes EUSRIDPWD on plain
   TCP (or TLS with `rejectUnauthorized: false`) and USRIDPWD inside verified
   TLS, then follows the mechanism list the server sends back when it refuses.
@@ -249,8 +251,12 @@ A `Session` is one authenticated DRDA conversation on one socket.
   inside the transaction helper, where Db2 then refuses them with
   `CMMRQSRM`, SQLCODE -426/-427) and `uncommittedUpdates`. The session
   follows every reply chain: `RDBUPDRM` (sent with the first change in a
-  unit of work) sets it, `ENDUOWRM` (commit, rollback, or a `COMMIT`
-  statement) clears it. Reads open a unit of work without either, so it
+  unit of work) sets it; `ENDUOWRM` (commit, rollback, or a `COMMIT`
+  statement) and `ABNUOWRM` (the server rolled back, e.g. -911 on a
+  deadlock or lock timeout) clear it and count in `endedUnitsOfWork`.
+  `whenIdle()` resolves once the requests queued so far have finished.
+  `session.registers` holds the special registers last set through the
+  driver, for a pool to restore. Reads open a unit of work without either, so it
   says whether a rollback would lose changes, not whether locks are held.
   Statements read `autocommit` when they are called, so changing it affects
   later calls, not ones already queued.
@@ -312,13 +318,17 @@ await conn.close()
   turns autocommit off, runs `fn(tx)`, commits when it resolves and rolls
   back when it throws, then restores autocommit and isolation. Statements run
   with `conn.execute()` meanwhile join the transaction (one connection is one
-  conversation). Inside it, `COMMIT`/`ROLLBACK` statements are refused, and
-  after an error in SQLSTATE class 40 (the server rolled back, e.g. -911)
-  `tx` refuses further statements and the helper does not commit. One
-  transaction per connection at a time; with autocommit off it refuses to
-  start over uncommitted changes. `conn.setAutocommit(on)` (turning it on
-  commits, as in JDBC), `conn.commit()`, `conn.rollback()` and
-  `conn.isolation` throw while a transaction runs.
+  conversation). It first waits for statements queued before it. Inside it,
+  `COMMIT`/`ROLLBACK` statements are refused (`Db2SqlError` with `reply`
+  `CMMRQSRM`). If the server ends the unit of work itself (`ABNUOWRM`, a
+  class 40 error such as -911, even one the callback caught), `tx` refuses
+  further statements and the helper rolls back instead of committing, so
+  part of a transaction is never committed. It also waits for statements
+  the callback started without awaiting before it commits. One transaction
+  per connection at a time; with autocommit off it refuses to start over
+  uncommitted changes. `conn.setAutocommit(on)` (turning it on commits, as
+  in JDBC; autocommit stays on even if that commit fails), `conn.commit()`,
+  `conn.rollback()` and `conn.isolation` throw while a transaction runs.
 - Session settings: `conn.isolation` (`UR`, `CS`, `RS`, `RR`),
   `conn.setSchema(name)`, `conn.setPath(names)` and
   `conn.setClientInfo({ user, workstation, application })`; the same as
@@ -333,8 +343,9 @@ await conn.close()
   no message text, so the message is `SQL0204N SQLCODE=-204, SQLSTATE=42704.
   Tokens: "S.T".`; the driver will optionally fetch the text with
   `SYSPROC.SQLCAMESSAGE`, the way the CLI does (#63). DDM-level failures
-  (`PRCCNVRM`, `SYNTAXRM`, `RDBNACRM`, ...) stay `Db2ReplyError`; an `SQLERRRM`
-  that carries a negative SQLCODE becomes `Db2SqlError` with `reply` set.
+  (`PRCCNVRM`, `SYNTAXRM`, `RDBNACRM`, ...) stay `Db2ReplyError`; an `SQLERRRM`,
+  `ABNUOWRM` or `CMMRQSRM` that carries a negative SQLCODE becomes
+  `Db2SqlError` with `reply` set.
 - `Pool` is a thin layer over `Client` (idle timeout, max size, validation query).
 
 ### Beekeeper Studio fit

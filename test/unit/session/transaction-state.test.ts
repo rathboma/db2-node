@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
+import { CP } from '../../../src/protocol/ddm'
 import { ReplyCollector, decodeDssFrames } from '../../../src/protocol/dss'
 import { TransactionState } from '../../../src/session'
+import { ddm, dss } from '../../helpers/ddm-build'
 import { enduowReplies, excsqlimmReplies, nullSqlcard } from '../../helpers/sql-replies'
 
 /** A complete collector holding `frames` for correlation ids `ids`. */
@@ -31,6 +33,15 @@ describe('TransactionState', () => {
     t.observe(collect([5], enduowReplies(5, 2)))
     expect(t.uncommittedUpdates).toBe(false)
     expect(t.endedUnitsOfWork).toBe(2)
+  })
+
+  it('treats ABNUOWRM (server rollback) as the end of the unit of work', () => {
+    const t = new TransactionState()
+    t.observe(collect([1], excsqlimmReplies(1, nullSqlcard()).map(last)))
+    const abnuowrm = ddm(CP.ABNUOWRM, ddm(CP.SVRCOD, Buffer.from([0, 8])))
+    t.observe(collect([2], [dss(abnuowrm, { type: 2, correlationId: 2 })]))
+    expect(t.uncommittedUpdates).toBe(false)
+    expect(t.endedUnitsOfWork).toBe(1)
   })
 
   it('ignores reply data objects', () => {

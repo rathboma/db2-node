@@ -64,8 +64,9 @@ export class Connection {
   }
 
   /**
-   * Turn autocommit on or off. Turning it on commits the open unit of work
-   * first, as JDBC does. Not allowed inside transaction().
+   * Turn autocommit on or off. Turning it on commits the open unit of work,
+   * as JDBC does; autocommit is on from the call, even if that commit fails.
+   * Not allowed inside transaction().
    */
   async setAutocommit(on: boolean, options: ExecuteOptions = {}): Promise<void> {
     if (typeof on !== 'boolean') throw new TypeError('autocommit must be a boolean')

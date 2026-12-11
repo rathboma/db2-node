@@ -62,6 +62,7 @@ describe('setSpecialRegisters', () => {
       { commands: [CP.EXCSQLSET, CP.EXCSQLSET], replies: cards([nullSqlcard(), nullSqlcard()]) },
     ])
     await setSpecialRegisters(session, { schema: 'APP', clientInfo: { user: 'alice' } })
+    expect(session.registers).toEqual({ schema: 'APP', clientInfo: { user: 'alice' } })
     const sent = decodeDssFrames(server.sent.at(-1)!).map((d) => [
       d.type,
       d.correlationId,
@@ -102,5 +103,7 @@ describe('setSpecialRegisters', () => {
     await expect(setSpecialRegisters(session, { schema: 'X', path: ['Y'] })).rejects.toMatchObject({
       sqlcode: -10,
     })
+    // The first statement went through and is remembered; the failed one is not.
+    expect(session.registers).toEqual({ schema: 'X' })
   })
 })

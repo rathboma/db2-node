@@ -1,7 +1,7 @@
 import { inspect } from 'node:util'
 import type { TraceOption } from '../trace'
 import type { TlsOptions } from '../transport'
-import { ISOLATION_LEVELS } from './sections'
+import { checkIsolation } from './sections'
 import type { IsolationLevel } from './sections'
 
 /** How credentials are sent. */
@@ -175,18 +175,10 @@ function sessionSettings(options: ConnectOptions) {
   return {
     autocommit,
     isolation: checkIsolation(options.isolation ?? 'CS'),
-    currentSchema: optionalString(options.currentSchema, 'currentSchema'),
+    currentSchema: checkSchema(options.currentSchema),
     currentPath: checkPath(options.currentPath),
     clientInfo: checkClientInfo(options.clientInfo),
   }
-}
-
-/** Throws RangeError unless `level` is UR, CS, RS or RR. */
-export function checkIsolation(level: unknown): IsolationLevel {
-  if (!ISOLATION_LEVELS.includes(level as IsolationLevel)) {
-    throw new RangeError(`isolation must be one of ${ISOLATION_LEVELS.join(', ')}`)
-  }
-  return level as IsolationLevel
 }
 
 function optionalString(value: unknown, name: string): string | undefined {
@@ -195,10 +187,21 @@ function optionalString(value: unknown, name: string): string | undefined {
   return value
 }
 
+function checkSchema(schema: unknown): string | undefined {
+  if (schema === undefined) return undefined
+  if (typeof schema !== 'string' || schema === '')
+    throw new TypeError('currentSchema must be a non-empty string')
+  return schema
+}
+
 function checkPath(path: unknown): readonly string[] | undefined {
   if (path === undefined) return undefined
-  if (!Array.isArray(path) || path.some((p) => typeof p !== 'string' || p === '')) {
-    throw new TypeError('currentPath must be an array of schema names')
+  if (
+    !Array.isArray(path) ||
+    path.length === 0 ||
+    path.some((p) => typeof p !== 'string' || p === '')
+  ) {
+    throw new TypeError('currentPath must be a non-empty array of schema names')
   }
   return [...(path as string[])]
 }

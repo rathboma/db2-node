@@ -17,37 +17,53 @@ export interface TransactionOptions {
  */
 export class Transaction {
   private ended = false
-  private rolledBack: Db2SqlError | undefined
+  private serverRollback: Db2SqlError | undefined
+  private readonly inFlight = new Set<Promise<unknown>>()
 
   /** @internal */
   constructor(
     private readonly session: Session,
     /** Isolation the transaction's statements run at. */
     readonly isolation: IsolationLevel,
+    /** session.transaction.endedUnitsOfWork when the transaction began. */
+    private readonly startedAt: number,
   ) {}
 
   /** Run an SQL statement that returns no rows, in this transaction. */
-  async execute(sql: string, options: ExecuteOptions = {}): Promise<ExecuteResult> {
-    this.checkUsable()
+  execute(sql: string, options: ExecuteOptions = {}): Promise<ExecuteResult> {
     try {
-      return await executeImmediate(this.session, sql, options)
+      this.checkUsable()
     } catch (err) {
-      // Class 40 (deadlock, lock timeout -911, ...): the server already
-      // rolled back the whole unit of work, so later statements would run
-      // in a new one and could be committed on their own.
-      if (err instanceof Db2SqlError && err.sqlstate.startsWith('40')) this.rolledBack ??= err
+      return Promise.reject(err)
+    }
+    const running = executeImmediate(this.session, sql, options).catch((err: unknown) => {
+      if (err instanceof Db2SqlError && err.sqlstate.startsWith('40')) this.serverRollback ??= err
       throw err
+    })
+    const tracked = running.finally(() => this.inFlight.delete(tracked))
+    tracked.catch(() => {})
+    this.inFlight.add(tracked)
+    return running
+  }
+
+  /**
+   * @internal Throws if the transaction can no longer run statements or
+   * commit: it ended, or the server ended its unit of work (a deadlock or
+   * lock timeout rolls it back, SQLSTATE class 40), after which statements
+   * would run, and be committed, in a new one.
+   */
+  checkUsable(): void {
+    if (this.ended) throw new Db2Error('the transaction has already ended')
+    if (this.serverRollback || this.session.transaction.endedUnitsOfWork !== this.startedAt) {
+      throw new Db2Error('the server rolled back the transaction after an earlier error', {
+        cause: this.serverRollback,
+      })
     }
   }
 
-  /** @internal Throws if the transaction can no longer run statements or commit. */
-  checkUsable(): void {
-    if (this.ended) throw new Db2Error('the transaction has already ended')
-    if (this.rolledBack) {
-      throw new Db2Error('the server rolled back the transaction after an earlier error', {
-        cause: this.rolledBack,
-      })
-    }
+  /** @internal Wait for statements the callback started and did not await. */
+  async settle(): Promise<void> {
+    while (this.inFlight.size > 0) await Promise.allSettled([...this.inFlight])
   }
 
   /** @internal */
@@ -67,24 +83,31 @@ export async function runTransaction<T>(
   fn: (tx: Transaction) => Promise<T> | T,
   options: TransactionOptions,
 ): Promise<T> {
-  if (session.transaction.uncommittedUpdates) {
-    throw new Db2Error(
-      'the connection has uncommitted changes: commit or roll back before starting a transaction',
-    )
-  }
+  const state = session.transaction
   const saved = { autocommit: session.autocommit, isolation: session.isolation }
+  // Switched before waiting, so statements called from now on join the
+  // transaction instead of committing themselves.
   const isolation = options.isolation ?? saved.isolation
   session.isolation = isolation
   session.autocommit = false
-  session.transaction.sqlCommitAllowed = false
-  const tx = new Transaction(session, isolation)
+  state.sqlCommitAllowed = false
   try {
+    // Statements queued earlier finish first, so their changes are known.
+    await session.whenIdle()
+    if (state.uncommittedUpdates) {
+      throw new Db2Error(
+        'the connection has uncommitted changes: commit or roll back before starting a transaction',
+      )
+    }
+    const tx = new Transaction(session, isolation, state.endedUnitsOfWork)
     let result: T
     try {
       result = await fn(tx)
+      await tx.settle()
       tx.checkUsable()
     } catch (err) {
       tx.end()
+      await tx.settle()
       await rollbackQuietly(session)
       throw err
     }
@@ -98,7 +121,7 @@ export async function runTransaction<T>(
     }
     return result
   } finally {
-    session.transaction.sqlCommitAllowed = true
+    state.sqlCommitAllowed = true
     session.autocommit = saved.autocommit
     session.isolation = saved.isolation
   }

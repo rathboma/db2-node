@@ -6,6 +6,14 @@ export type IsolationLevel = 'UR' | 'CS' | 'RS' | 'RR'
 
 export const ISOLATION_LEVELS: readonly IsolationLevel[] = ['UR', 'CS', 'RS', 'RR']
 
+/** Throws RangeError unless `level` is UR, CS, RS or RR. */
+export function checkIsolation(level: unknown): IsolationLevel {
+  if (!ISOLATION_LEVELS.includes(level as IsolationLevel)) {
+    throw new RangeError(`isolation must be one of ${ISOLATION_LEVELS.join(', ')}`)
+  }
+  return level as IsolationLevel
+}
+
 /** The isolation digit in a NULLID package name: SYSSH100 is UR, SYSSH200 CS, ... */
 const ISOLATION_DIGIT: Record<IsolationLevel, string> = { UR: '1', CS: '2', RS: '3', RR: '4' }
 
@@ -82,10 +90,7 @@ export class SectionPool {
   }
 
   set isolation(level: IsolationLevel) {
-    if (!ISOLATION_LEVELS.includes(level)) {
-      throw new RangeError(`isolation must be one of ${ISOLATION_LEVELS.join(', ')}`)
-    }
-    this.level = level
+    this.level = checkIsolation(level)
   }
 
   /** The section for EXCSQLIMM at the current isolation, shared by every immediate statement. */

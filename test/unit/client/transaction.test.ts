@@ -120,6 +120,59 @@ describe('Connection.transaction', () => {
     expect(server.done()).toBe(true)
   })
 
+  it('notices a server rollback (ABNUOWRM) even when the error was caught', async () => {
+    const abnuowrm = ddm(CP.ABNUOWRM, ddm(CP.SVRCOD, Buffer.from([0, 8])))
+    const { server, session, conn } = await connected([
+      statement(FIRST_ID),
+      {
+        commands: [CP.EXCSQLIMM],
+        replies: [
+          dss(abnuowrm, {
+            type: 2,
+            correlationId: FIRST_ID + 1,
+            chained: true,
+            sameCorrelator: true,
+          }),
+          dss(sqlcard(-911, '40001', 0, ['68']), { type: 3, correlationId: FIRST_ID + 1 }),
+        ],
+      },
+      rollbackTrip(FIRST_ID + 2),
+    ])
+    let caught: unknown
+    const err = await conn
+      .transaction(async (tx) => {
+        await tx.execute('INSERT INTO T VALUES (1)')
+        caught = await conn.execute('UPDATE T SET A = 1').catch((e) => e)
+      })
+      .catch((e) => e)
+    expect(caught).toBeInstanceOf(Db2SqlError)
+    expect(caught).toMatchObject({ code: 'ROLLED_BACK', reply: 'ABNUOWRM' })
+    expect(err).toBeInstanceOf(Db2Error)
+    expect(err.message).toMatch(/rolled back the transaction/)
+    expect(session.transaction.uncommittedUpdates).toBe(false)
+    expect(server.done()).toBe(true)
+  })
+
+  it('waits for queued statements before checking for uncommitted changes', async () => {
+    const { conn } = await connected([statement(FIRST_ID), rollbackTrip(FIRST_ID + 1)])
+    await conn.setAutocommit(false)
+    const insert = conn.execute('INSERT INTO T VALUES (1)')
+    await expect(conn.transaction(async () => {})).rejects.toThrow(/uncommitted changes/)
+    await insert
+    expect(conn.autocommit).toBe(false)
+    await conn.rollback()
+  })
+
+  it('waits for statements the callback did not await before committing', async () => {
+    const { server, conn } = await connected([statement(FIRST_ID), commitTrip(FIRST_ID + 1)])
+    let pending: Promise<unknown> | undefined
+    await conn.transaction((tx) => {
+      pending = tx.execute('INSERT INTO T VALUES (1)')
+    })
+    await expect(pending).resolves.toMatchObject({ rowCount: 1 })
+    expect(server.done()).toBe(true)
+  })
+
   it('uses the isolation given for the transaction only', async () => {
     const { server, conn } = await connected([
       statement(FIRST_ID),

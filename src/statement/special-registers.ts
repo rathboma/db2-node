@@ -30,25 +30,39 @@ const CLIENT_REGISTERS: ReadonlyArray<[keyof ClientInfo, string]> = [
   ['application', 'APPLNAME'],
 ]
 
+type Kind = 'schema' | 'path' | keyof ClientInfo
+
 /** The SET statements for `registers`, in the order they are sent. */
 export function specialRegisterStatements(registers: SpecialRegisters): string[] {
-  const out: string[] = []
+  return planStatements(registers).map(([, sql]) => sql)
+}
+
+/** Remember a register the server accepted, for session.registers. */
+function record(session: Session, kind: Kind, registers: SpecialRegisters) {
+  const r = session.registers
+  if (kind === 'schema') r.schema = registers.schema
+  else if (kind === 'path') r.path = [...registers.path!]
+  else r.clientInfo = { ...r.clientInfo, [kind]: registers.clientInfo![kind] }
+}
+
+function planStatements(registers: SpecialRegisters): Array<[Kind, string]> {
+  const out: Array<[Kind, string]> = []
   const { schema, path, clientInfo } = registers
   if (schema !== undefined) {
     if (typeof schema !== 'string' || schema === '')
       throw new TypeError('schema must be a non-empty string')
-    out.push(`SET SCHEMA ${literal(schema)}`)
+    out.push(['schema', `SET SCHEMA ${literal(schema)}`])
   }
   if (path !== undefined) {
     if (!Array.isArray(path) || path.length === 0 || path.some((p) => typeof p !== 'string' || !p))
       throw new TypeError('path must be a non-empty array of schema names')
-    out.push(`SET PATH = ${path.map(literal).join(', ')}`)
+    out.push(['path', `SET PATH = ${path.map(literal).join(', ')}`])
   }
   for (const [field, register] of CLIENT_REGISTERS) {
     const value = clientInfo?.[field]
     if (value === undefined) continue
     if (typeof value !== 'string') throw new TypeError(`clientInfo.${field} must be a string`)
-    out.push(`SET CLIENT ${register} ${literal(value)}`)
+    out.push([field, `SET CLIENT ${register} ${literal(value)}`])
   }
   return out
 }
@@ -64,8 +78,10 @@ export async function setSpecialRegisters(
   registers: SpecialRegisters,
   options: RequestOptions = {},
 ): Promise<void> {
-  const statements = specialRegisterStatements(registers)
-  if (statements.length === 0) return
+  const plan = planStatements(registers)
+  if (plan.length === 0) return
+  const statements = plan.map(([, sql]) => sql)
+  const kinds = plan.map(([kind]) => kind)
   const ctx = session.sql
   const entries: ChainEntry[] = []
   for (const sql of statements) {
@@ -88,5 +104,6 @@ export async function setSpecialRegisters(
     const context = `setting special registers (${sql.split(' ', 3).join(' ')})`
     const sqlca = expectSqlcard(groups[i]!, { ...ctx.reply, context })
     if (sqlca?.sqlcode === SET_IGNORED) throw sqlError(sqlca)
+    record(session, kinds[i]!, registers)
   })
 }
