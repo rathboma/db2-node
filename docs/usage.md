@@ -8,6 +8,7 @@ API reference (`pnpm docs:api` writes it to `docs/api/`).
 - [Rows, columns and types](#rows-columns-and-types)
 - [Streaming large results](#streaming-large-results)
 - [Prepared statements](#prepared-statements)
+- [Stored procedures and batches](#stored-procedures-and-batches)
 - [Transactions](#transactions)
 - [Session settings](#session-settings)
 - [Errors](#errors)
@@ -199,6 +200,42 @@ const byId = await conn.prepare('SELECT name FROM app.items WHERE id = ?')
 const cursor = await byId.open([42]) // one open cursor per statement at a time
 ```
 
+## Stored procedures and batches
+
+`call()` runs a `CALL`. Pass one value per parameter marker; values for OUT
+markers are ignored. OUT and INOUT values come back by name, and every result set
+is read whole:
+
+```ts
+const { outParameters, resultSets } = await conn.call('CALL app.order_totals(?, ?)', [42, null])
+outParameters.TOTAL // the OUT parameter
+resultSets[0].rows // the first result set, with resultSets[0].columns
+```
+
+`query()` also takes a `CALL`: its `rows` and `columns` are the first result set's,
+with `outParameters` and `resultSets` alongside. `execute()` runs it for the OUT
+values alone. `{ resultSets: false }` asks the server for no result sets. A `CALL`
+cannot be opened with `cursor()` or `stream()`.
+
+`executeBatch()` runs one statement for many rows of values, up to 1000 rows per
+round trip (`rowsPerRequest`):
+
+```ts
+import { Db2BatchError } from 'db2-node'
+try {
+  const { rowCounts } = await conn.executeBatch('INSERT INTO app.items VALUES (?, ?)', [
+    [1, 'apple'],
+    [2, 'pear'],
+  ])
+} catch (err) {
+  if (err instanceof Db2BatchError) err.errors // [{ index, error }] for each failed row
+}
+```
+
+With autocommit on, each round trip is committed as it goes; run the batch in a
+transaction to make it all or nothing. `PreparedStatement`
+has `call()` and `executeBatch()` too, and `Transaction` has both methods.
+
 ## Transactions
 
 `transaction()` commits when the callback resolves and rolls back when it throws:
@@ -261,7 +298,9 @@ try {
 `code` is a category: `SYNTAX_ERROR`, `UNDEFINED_OBJECT`, `UNDEFINED_COLUMN`,
 `DUPLICATE_OBJECT`, `NOT_AUTHORIZED`, `DUPLICATE_KEY`, `CONSTRAINT_VIOLATION`,
 `DATA_ERROR`, `ROLLED_BACK`, `LOCK_TIMEOUT` or `SQL_ERROR`. DRDA sends no message text,
-so the message is built from the SQLCODE, SQLSTATE and tokens.
+so the message is built from the SQLCODE, SQLSTATE and tokens; with the connect
+option `serverMessages: true` (Db2 LUW) the driver asks the server for its text, at
+one extra round trip per error.
 
 Other errors: `Db2ConnectionError` (network, TLS, timeouts; `code` such as
 `CONNECT_TIMEOUT`), `Db2AuthenticationError` (bad credentials, expired password),

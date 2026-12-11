@@ -147,11 +147,15 @@ export class Session {
         sendInterrupt(connector, session.server, { applicationName }, signal)
     }
     session.autocommit = options.autocommit
+    session.serverMessages = options.serverMessages
     session.isolation = options.isolation
     session.types = options.types
     session.stateValue = 'ready'
     return session
   }
+
+  /** Look up the server's text for SQL errors (ConnectOptions.serverMessages). */
+  serverMessages = false
 
   /** Commit after every statement; see TransactionState.autocommit. */
   get autocommit(): boolean {

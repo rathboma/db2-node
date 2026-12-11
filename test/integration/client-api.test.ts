@@ -114,6 +114,7 @@ describeWithProfile('default')('client API', () => {
     const insert = `INSERT INTO ${table()} VALUES (?, 'x')`
     await expect(conn.cursor(insert, [1])).rejects.toThrow(Db2Error)
     await expect(conn.cursor(`DELETE FROM ${table()}`)).rejects.toThrow(/returns no rows/)
+    await expect(conn.cursor('CALL NO_SUCH.PROC()')).rejects.toThrow(/use call\(\)/)
     const run = async () => {
       for await (const _ of conn.stream(insert, [2])) void _
     }

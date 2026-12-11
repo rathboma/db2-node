@@ -3,15 +3,22 @@ import { checkIsolation } from '../session'
 import type { ClientInfo, IsolationLevel, ServerProfile, Session } from '../session'
 import {
   PreparedStatement,
+  call,
   commit,
   execute,
   openQuery,
+  executeBatch,
   query,
   rollback,
   setSpecialRegisters,
+  withServerMessage,
 } from '../statement'
 import type {
   ArrayRowOptions,
+  BatchOptions,
+  BatchResult,
+  CallOptions,
+  CallResult,
   Cursor,
   ExecuteResult,
   ObjectRow,
@@ -89,7 +96,10 @@ export class Connection {
     third?: ExecuteOptions,
   ): Promise<ExecuteResult> {
     const [values, options] = executeArgs(second, third)
-    return await cancellable(options, (r) => execute(sessionOf(this), sql, values, r))
+    const session = sessionOf(this)
+    return await withServerMessage(session, () =>
+      cancellable(options, (r) => execute(session, sql, values, r)),
+    )
   }
 
   /**
@@ -114,8 +124,50 @@ export class Connection {
     third?: QueryOptions & ExecuteOptions,
   ): Promise<QueryResult> {
     const [values, options] = executeArgs(second, third)
-    return await cancellable(options, (r) =>
-      query(sessionOf(this), sql, values, { ...options, ...r }),
+    const session = sessionOf(this)
+    return await withServerMessage(session, () =>
+      cancellable(options, (r) => query(session, sql, values, { ...options, ...r })),
+    )
+  }
+
+  /**
+   * Run a statement once for each row of values (`INSERT ... VALUES (?, ?)`
+   * with many rows), many rows per round trip. Resolves with each row's
+   * count; if rows fail, rejects with Db2BatchError. Under autocommit each
+   * round trip is committed, so rows before a failure stay.
+   */
+  async executeBatch(
+    sql: string,
+    rows: readonly (readonly unknown[])[],
+    options: BatchOptions & ExecuteOptions = {},
+  ): Promise<BatchResult> {
+    const session = sessionOf(this)
+    return await withServerMessage(session, () =>
+      cancellable(options, (r) => executeBatch(session, sql, rows, { ...options, ...r })),
+    )
+  }
+
+  /**
+   * Call a stored procedure: `CALL proc(?, ?)`. OUT and INOUT values come
+   * back in `outParameters` (by parameter name), and every result set is
+   * read into `resultSets`. Give one value per marker; OUT ones are ignored.
+   * Under autocommit the call is committed once its result sets are read.
+   */
+  call(sql: string, options?: CallOptions & ExecuteOptions): Promise<CallResult>
+  call(
+    sql: string,
+    values: readonly unknown[],
+    options?: CallOptions & ExecuteOptions,
+  ): Promise<CallResult>
+  async call(
+    sql: string,
+    second?: readonly unknown[] | (CallOptions & ExecuteOptions),
+    third?: CallOptions & ExecuteOptions,
+  ): Promise<CallResult> {
+    const [values, options] = executeArgs(second, third)
+    const session = sessionOf(this)
+    return await withServerMessage(session, () =>
+      cancellable(options, (r) => call(session, sql, values, { ...options, ...r })),
     )
   }
 
@@ -188,7 +240,10 @@ export class Connection {
    * a package section on the server until `close()`.
    */
   async prepare(sql: string, options: ExecuteOptions = {}): Promise<PreparedStatement> {
-    return await cancellable(options, (r) => PreparedStatement.prepare(sessionOf(this), sql, r))
+    const session = sessionOf(this)
+    return await withServerMessage(session, () =>
+      cancellable(options, (r) => PreparedStatement.prepare(session, sql, r)),
+    )
   }
 
   /**

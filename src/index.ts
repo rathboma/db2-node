@@ -14,6 +14,10 @@ export type {
 } from './client'
 export type {
   ArrayRowOptions,
+  BatchOptions,
+  BatchResult,
+  CallOptions,
+  CallResult,
   Cursor,
   ExecuteResult,
   ObjectRow,
@@ -22,6 +26,7 @@ export type {
   QueryOptions,
   QueryResult,
   ResultRow,
+  ResultSet,
   RowMode,
   SqlWarning,
 } from './statement'
@@ -40,6 +45,7 @@ export type { ManagerLevels } from './protocol/commands'
 export type { TlsOptions } from './transport'
 export {
   Db2AuthenticationError,
+  Db2BatchError,
   Db2CancelledError,
   Db2ConnectionError,
   Db2Error,
@@ -61,5 +67,6 @@ export type {
   SqlErrorCode,
   SqlErrorOptions,
 } from './errors'
+export type { BatchRowError } from './errors'
 export { TypedParameter, typed } from './types'
 export type { ParameterTypeName, TypeOptions, TypedOptions } from './types'

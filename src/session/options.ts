@@ -54,6 +54,12 @@ export interface ConnectOptions {
    */
   types?: Partial<TypeOptions>
   /**
+   * Replace the message of a Db2SqlError with the server's message text
+   * (SYSPROC.SQLERRM, one extra round trip per error), as the Db2 CLP
+   * shows it. Default false: a message built from the SQLCODE and tokens.
+   */
+  serverMessages?: boolean
+  /**
    * Collection (schema) of the dynamic SQL packages `SYSSHxyy`, exactly as
    * stored. Default `NULLID`. Db2 for z/OS and IBM i sites often bind them
    * into their own collection; CLI keyword `CURRENTPACKAGESET`.
@@ -185,8 +191,11 @@ function requireString(value: unknown, name: string): string {
 function sessionSettings(options: ConnectOptions) {
   const autocommit = options.autocommit ?? true
   if (typeof autocommit !== 'boolean') throw new TypeError('autocommit must be a boolean')
+  const serverMessages = options.serverMessages ?? false
+  if (typeof serverMessages !== 'boolean') throw new TypeError('serverMessages must be a boolean')
   return {
     autocommit,
+    serverMessages,
     isolation: checkIsolation(options.isolation ?? 'CS'),
     currentSchema: checkSchema(options.currentSchema),
     currentPath: checkPath(options.currentPath),

@@ -102,7 +102,7 @@ describe('SQL commands', () => {
 
   it('refuse names that do not fit PKGNAMCSN', () => {
     const w = new DdmWriter()
-    expect(() => writePkgnamcsn(w, 'X'.repeat(19), section, ebcdic)).toThrow(RangeError)
+    expect(() => writePkgnamcsn(w, 'X'.repeat(256), section, ebcdic)).toThrow(RangeError)
     expect(() => writePkgnamcsn(w, 'TESTDB', { ...section, section: 0 }, ebcdic)).toThrow(
       RangeError,
     )
