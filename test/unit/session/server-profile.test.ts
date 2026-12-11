@@ -32,6 +32,7 @@ describe('server profile', () => {
     expect(buildServerProfile(attrs, reply, 500, 'TESTDB')).toMatchObject({
       product: 'ZOS',
       littleEndian: false,
+      hexFloat: true,
       version: '12.1.5',
     })
   })

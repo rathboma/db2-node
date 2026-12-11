@@ -1,6 +1,8 @@
 import { getCodec } from '../encoding'
 import type { Codec } from '../encoding'
 import type { ExpectReplyOptions } from '../protocol/commands'
+import type { RowDecoderOptions, SqldtaOptions } from '../protocol/sql'
+import { REQUESTER_DATA } from './requester'
 import type { ServerProfile } from './server-profile'
 
 /** What SQL commands need to know about the session to encode and decode. */
@@ -8,10 +10,17 @@ export interface SqlContext {
   rdbnam: string
   /** Codec for DDM character parameters (PKGNAMCSN, ...). */
   ddmCodec: Codec
-  /** Codec for SQL statement text: the mixed-byte CCSID, else the single-byte one. */
+  /**
+   * Codec for SQL statement text. Text the driver sends is in its own
+   * CCSIDs (ACCRDB TYPDEFOVR: UTF-8), whatever the server's are.
+   */
   sqlCodec: Codec
   /** True when statement text goes in the mixed-byte part of SQLSTT. */
   sqlMixed: boolean
+  /** For encoding parameters (SQLDTA): the driver's own byte order, not the server's. */
+  parameters: SqldtaOptions
+  /** For decoding rows the server sends; add `types` per statement. */
+  rows: Omit<RowDecoderOptions, 'types'>
   /** For reading replies; `context` is filled in per command. */
   reply: Omit<ExpectReplyOptions, 'context'>
 }
@@ -22,16 +31,24 @@ const FALLBACK_CCSID = 1208
 export function sqlContext(server: ServerProfile): SqlContext {
   const { ccsids } = server
   const ddmCodec = getCodec(server.ddmCcsid)
+  const sqlcaCodec = getCodec(ccsids.sbc || FALLBACK_CCSID)
   return {
     rdbnam: server.database,
     ddmCodec,
-    sqlCodec: getCodec(ccsids.mbc || ccsids.sbc || FALLBACK_CCSID),
-    sqlMixed: Boolean(ccsids.mbc) || !ccsids.sbc,
+    sqlCodec: getCodec(REQUESTER_DATA.ccsids.mbc),
+    sqlMixed: true,
+    parameters: { littleEndian: REQUESTER_DATA.littleEndian },
+    rows: {
+      littleEndian: server.littleEndian,
+      hexFloat: server.hexFloat,
+      ccsids,
+      sqlcaCodec,
+    },
     reply: {
       codec: ddmCodec,
       sqlcard: {
         littleEndian: server.littleEndian,
-        codec: getCodec(ccsids.sbc || FALLBACK_CCSID),
+        codec: sqlcaCodec,
         mixedCodec: getCodec(ccsids.mbc || ccsids.sbc || FALLBACK_CCSID),
       },
     },

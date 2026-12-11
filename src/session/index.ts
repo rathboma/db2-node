@@ -11,8 +11,15 @@ export { buildServerProfile, productVersion } from './server-profile'
 export type { ServerProfile } from './server-profile'
 export { classIsLittleEndian } from './server-profile'
 export { replyGroups } from './replies'
-export { SectionPool, DEFAULT_PACKAGES, ISOLATION_LEVELS, checkIsolation } from './sections'
+export {
+  SectionPool,
+  DEFAULT_PACKAGES,
+  ISOLATION_LEVELS,
+  checkIsolation,
+  packagesIn,
+} from './sections'
 export type { IsolationLevel, PackageSet } from './sections'
 export { TransactionState } from './transaction-state'
 export { sqlContext } from './sql-context'
 export type { SqlContext } from './sql-context'
+export { REQUESTER_DATA } from './requester'

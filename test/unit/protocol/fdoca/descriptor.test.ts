@@ -58,9 +58,56 @@ describe('parseRowDescriptor', () => {
     expect(() => parseRowDescriptor(hex('0976d003000405'))).toThrow(Db2ProtocolError)
     expect(() => parseRowDescriptor(hex('0276'))).toThrow(Db2ProtocolError)
     expect(() => parseRowDescriptor(hex('0776d0030004ff'))).toThrow(/3 bytes each/)
-    expect(() => parseRowDescriptor(hex('0778000501010c'))).toThrow(/triplet type X'78'/)
+    expect(() => parseRowDescriptor(hex('0c7001300000002501000020'))).toThrow(/without an MDD/)
+    expect(() => parseRowDescriptor(hex('0571000000'))).not.toThrow()
     expect(() => parseRowDescriptor(hex('0676d0990004'))).toThrow(/data type X'99'/)
     expect(() => parseRowDescriptor(hex('0676d00300040676d0030004'))).toThrow(/second/)
+  })
+})
+
+describe('late environmental descriptors (MDD + SDA)', () => {
+  // MDD: 07 78 00, class, type, reference type, DRDA type. SDA: 0C 70 LID,
+  // FD:OCA type, CCSID (4 bytes), character size, mode, length (2 bytes).
+  const mdd = (drdaType: string) => `0778000101 01${drdaType}`
+  const sda = (lid: string, ccsid: string) => `0c70${lid}11${ccsid}0100 7fff`
+
+  it('gives fields that name an SDA its CCSID and the MDD type', () => {
+    const layout = parseRowDescriptor(
+      hex(
+        mdd('3f') +
+          sda('81', '00000025') + // LID 81: nullable VARMIXED, CCSID 37
+          mdd('31') +
+          sda('82', '0000ffff') + // LID 82: nullable FIXSBCS, binary
+          '0778000105 01d0' + // MDD labelling the group, no SDA
+          '0c76d0' +
+          '810020' +
+          '820004' +
+          '030004' + // three fields
+          '0778000106 01e0' +
+          '0671e0000000',
+      ),
+    )
+    expect(layout.fields[0]).toMatchObject({
+      kind: 'varying',
+      charset: 'mbc',
+      nullable: true,
+      ccsid: 37,
+      length: 32,
+    })
+    expect(layout.fields[1]).toMatchObject({ kind: 'fixed', charset: 'binary', length: 4 })
+    expect(layout.fields[2]).toMatchObject({ kind: 'integer', nullable: true })
+    expect(layout.fields[2]!.ccsid).toBeUndefined()
+  })
+
+  it('keeps a 65535 CCSID on DBCS fields, which then fail when read', () => {
+    const layout = parseRowDescriptor(hex(mdd('39') + sda('83', '0000ffff') + '0676d0830004'))
+    expect(layout.fields[0]).toMatchObject({ charset: 'dbc', ccsid: 65535 })
+  })
+
+  it('ignores the CCSID of non-character fields', () => {
+    const layout = parseRowDescriptor(hex(mdd('03') + sda('84', '00000025') + '0676d0840004'))
+    expect(layout.fields[0]).toMatchObject({ kind: 'integer', charset: 'binary' })
+    expect(layout.fields[0]!.ccsid).toBeUndefined()
   })
 })
 

@@ -20,6 +20,11 @@ export interface ServerProfile {
   typdefnam: string
   /** True when numbers in SQL data are little-endian (`QTDSQLX86`, `QTDSQLVAX`). */
   littleEndian: boolean
+  /**
+   * True when REAL and DOUBLE in SQL data are System/370 hexadecimal floats
+   * (`QTDSQL370`, Db2 for z/OS) rather than IEEE 754. Pass it to `RowDecoder`.
+   */
+  hexFloat: boolean
   /** CCSIDs the server uses for character data in this session. */
   ccsids: { sbc: number | undefined; dbc: number | undefined; mbc: number | undefined }
   /** CCSID of DDM character parameters after EXCSAT: 500 (EBCDIC) or 1208 (UTF-8). */
@@ -30,6 +35,8 @@ export interface ServerProfile {
 
 /** TYPDEFNAMs whose integers and floats are little-endian. */
 const LITTLE_ENDIAN_TYPDEFS = new Set(['QTDSQLX86', 'QTDSQLVAX'])
+/** DRDA's System/370 environment: big-endian integers, hexadecimal floats, EBCDIC. */
+const HEX_FLOAT_TYPDEF = 'QTDSQL370'
 
 export function buildServerProfile(
   attrs: ServerAttributes,
@@ -47,6 +54,7 @@ export function buildServerProfile(
     managers: attrs.managers,
     typdefnam: accrdb.typdefnam,
     littleEndian: LITTLE_ENDIAN_TYPDEFS.has(accrdb.typdefnam),
+    hexFloat: accrdb.typdefnam === HEX_FLOAT_TYPDEF,
     ccsids: { sbc: accrdb.typdefovr.sbc, dbc: accrdb.typdefovr.dbc, mbc: accrdb.typdefovr.mbc },
     ddmCcsid,
     interruptToken: accrdb.rdbinttkn,

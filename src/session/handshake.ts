@@ -38,16 +38,15 @@ import type { NormalizedOptions } from './options'
 import { buildServerProfile, classIsLittleEndian } from './server-profile'
 import type { ServerProfile } from './server-profile'
 import { VERSION } from '../version'
+import { REQUESTER_DATA } from './requester'
 
 /** Sends commands as one request chain and returns each command's reply objects. */
 export type Exchange = (commands: Buffer[]) => Promise<DdmObject[][]>
 
 /** Client product id sent in ACCRDB: `DNC` plus version digits `vvrrm`. */
 export const CLIENT_PRODUCT_ID = `DNC${productDigits(VERSION)}`
-/** Data representation the driver asks for: little-endian numbers, as Db2 LUW on x86 uses. */
-const TYPDEFNAM = 'QTDSQLX86'
-/** Character data in UTF-8 (single and mixed byte) and UTF-16 (double byte), as JCC asks. */
-const TYPDEFOVR = { sbc: 1208, dbc: 1200, mbc: 1208 }
+const TYPDEFNAM = REQUESTER_DATA.typdefnam
+const TYPDEFOVR = REQUESTER_DATA.ccsids
 
 /** Manager levels sent in EXCSAT, the same as the Db2 11.5 CLI. */
 const MANAGERS = new Map([

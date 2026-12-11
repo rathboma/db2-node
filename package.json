@@ -49,7 +49,8 @@
     "test:watch": "vitest",
     "test:smoke": "node scripts/smoke.mjs && node scripts/smoke.cjs",
     "test:integration": "vitest run --config vitest.integration.config.ts",
-    "fixtures:record": "vitest run --config vitest.record.config.ts"
+    "fixtures:record": "vitest run --config vitest.record.config.ts",
+    "test:remote": "vitest run --config vitest.remote.config.ts"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
