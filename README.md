@@ -67,19 +67,29 @@ any layer below it. Only the top layer is public.
 │ 1. Transport      socket / TLS, framing, timeouts             │  src/transport/
 └──────────────────────────────────────────────────────────────┘
 Shared (layer 0, used by every layer, imports none of them):
-  src/errors/   Db2Error and its subclasses
+  src/errors/   Db2Error and its subclasses (Db2ProtocolError, Db2ConnectionError, ...)
   src/trace/    protocol trace logging
 ```
 
 ### 1. Transport (`src/transport/`)
 
-- Wraps `net.Socket` / `tls.TLSSocket` behind a small `Transport` interface
-  (`write(buf)`, async iterator of complete DSS frames, `close()`), so higher layers
-  can be unit tested with an in-memory transport that replays recorded bytes.
-- Owns connect timeout, keepalive, TLS options (CA, `rejectUnauthorized`, SNI) and
-  socket error propagation. It knows nothing about DDM beyond the 6-byte DSS header
-  needed to cut the byte stream into frames. That frame splitter lives here, and
-  `protocol/dss/` imports it rather than parsing the header a second time.
+- Wraps `net.Socket` / `tls.TLSSocket` behind a small `Transport` interface:
+  `write(frames)`, `readFrame()` (also an async iterator of frames), `close()` and
+  `destroy()`. Higher layers are unit tested with `createMemoryTransport()` or
+  `createReplayTransport(steps)`, which replays a recorded conversation and fails
+  if the driver sends different bytes.
+- `connectSocket()` owns connect timeout (TCP plus TLS handshake), keepalive,
+  `setNoDelay`, TLS options (CA, client cert, `rejectUnauthorized`, SNI) and
+  socket error propagation. Failures are `Db2ConnectionError` with a `code`
+  (`CONNECT_FAILED`, `CONNECT_TIMEOUT`, `SOCKET_ERROR`, `CLOSED_BY_SERVER`, `CLOSED`).
+- It knows nothing about DDM beyond the 6-byte DSS header needed to cut the byte
+  stream into frames. That frame splitter (`frame-scan.ts`, `frame-splitter.ts`)
+  lives here, and `protocol/dss/` imports it rather than parsing the header a
+  second time. A frame is one whole DSS with its continuation segments, capped by
+  `maxFrameBytes` (default 256 MiB). Reading pauses the socket while more than
+  `highWaterMark` bytes (default 4 MiB) of frames wait unread.
+- Every frame sent and received goes to the tracer whole; `write()` refuses bytes
+  that are not whole frames, so trace masking always sees DSS boundaries.
 
 ### 2. Codecs (`src/protocol/`, `src/types/`, `src/encoding/`)
 
@@ -88,11 +98,16 @@ Pure functions over `Buffer`s with no I/O. This is where most of the unit tests 
 - **DSS** (`protocol/dss/`): the 6-byte Data Stream Structure header (length, `0xD0`
   magic, format/type flags, correlation id), request/reply/object DSS types, chaining
   flags (`chained`, `same correlator`, `continue on error`) and continuation of
-  objects larger than 32 KB.
+  objects larger than 32 KB (`encodeDss`, `decodeDss`). `buildRequestChain()` numbers
+  the DSSs of one round trip and sets their chaining flags; `ReplyCollector` /
+  `collectReplies()` read the reply chain and group reply DSSs by correlation id.
+  The session decides when to send a chain; these only encode and route.
 - **DDM** (`protocol/ddm/`): `LL CP` encoded objects and parameters, extended-length
-  objects, a typed reader/writer (`DdmReader`, `DdmWriter`), and the code point
-  registry (`codepoints.ts`, generated from the spec and split by area so no file
-  is huge).
+  objects, a typed reader/writer (`DdmReader`, `DdmWriter`, `parameterMap`,
+  `readU16`, ...), and the code point registry (`codepoints/`, split by area:
+  `commands.ts`, `replies.ts`, `objects.ts`, `params.ts`, `managers.ts`). Code
+  points are used as `CP.EXCSAT`; `CODE_POINT_NAMES` is what the session passes to
+  `registerCodePointNames()` for trace output.
 - **FD:OCA** (`protocol/fdoca/`): parses `QRYDSC`/`SQLDTA` descriptors (triplets,
   GDA/RLO/late descriptors) into a row layout, then decodes `QRYDTA` rows and encodes
   parameter rows against that layout.
@@ -315,6 +330,11 @@ Helpers in `test/helpers/`: `loadHexFixture(name, direction?)` and
 (for the recorder), and `expect(buf).toEqualBytes(expected)` fails with the first
 differing offset, a hex window and an annotated structure diff.
 
+**Fuzz tests** (`test/unit/fuzz/`) feed truncated, mutated and random bytes to the
+frame splitter, DSS decoder and DDM reader, which must only ever throw
+`Db2ProtocolError`. They use a seeded PRNG; `FUZZ_SEED=123 pnpm test:unit` reruns
+with another seed, and a failure names its seed.
+
 **Integration tests** (Vitest, `test/integration/`) run against a real Db2 LUW
 server in Docker using [Testcontainers](https://node.testcontainers.org/):
 
@@ -351,7 +371,7 @@ spec. These are the rules:
   `protocol/commands/`, one type family per file in `types/`, one CCSID table per
   file in `encoding/`.
 - **Large tables are generated or split**: code points are grouped by area
-  (`codepoints/commands.ts`, `codepoints/replies.ts`, `codepoints/params.ts`);
+  (`codepoints/commands.ts`, `replies.ts`, `objects.ts`, `params.ts`, `managers.ts`);
   EBCDIC tables are one file each. Generated files are named `*.generated.ts`,
   carry a header saying so, and are exempt from the line limits.
 - **Tests mirror `src/`**: `src/protocol/commands/excsat.ts` is tested in

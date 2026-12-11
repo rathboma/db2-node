@@ -15,7 +15,7 @@ const names = new Map<number, string>(
 
 /** Add or replace names, e.g. `registerCodePointNames({ 0x1041: 'EXCSAT' })`. */
 export function registerCodePointNames(
-  entries: Record<number, string> | Map<number, string>,
+  entries: Record<number, string> | ReadonlyMap<number, string>,
 ): void {
   const iter = entries instanceof Map ? entries : Object.entries(entries)
   for (const [cp, name] of iter) names.set(Number(cp), name)
