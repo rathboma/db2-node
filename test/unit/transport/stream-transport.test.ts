@@ -122,4 +122,31 @@ describe('StreamTransport', () => {
     for (let i = 0; i < 4; i++) await transport.readFrame()
     expect(stream.isPaused()).toBe(false)
   })
+
+  it('an aborted read gives up its place and does not take the next frame', async () => {
+    const { transport, peer } = createMemoryTransport({ trace: false })
+    const controller = new AbortController()
+    const abandoned = transport.readFrame({ signal: controller.signal })
+    const reason = new Error('query timeout')
+    controller.abort(reason)
+    await expect(abandoned).rejects.toBe(reason)
+    const next = transport.readFrame()
+    peer.send(frame(5))
+    expect(await next).toEqual(frame(5))
+    await expect(transport.readFrame({ signal: AbortSignal.abort() })).rejects.toThrow()
+  })
+
+  it('close() discards frames nobody read and does not wait on a paused stream', async () => {
+    const { transport, peer } = createMemoryTransport({
+      trace: false,
+      highWaterMark: 10,
+      closeTimeout: 3000,
+    })
+    peer.send(Buffer.concat([frame(1), frame(2)]))
+    await new Promise((r) => setImmediate(r))
+    const started = Date.now()
+    await transport.close()
+    expect(Date.now() - started).toBeLessThan(500)
+    await expect(transport.readFrame()).rejects.toThrow(Db2ConnectionError)
+  })
 })

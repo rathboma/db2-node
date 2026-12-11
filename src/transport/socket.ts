@@ -29,6 +29,8 @@ export interface SocketTransportOptions extends StreamTransportOptions {
   ssl?: boolean | TlsOptions
   /** Milliseconds allowed for TCP connect plus the TLS handshake. 0 waits forever. Default 30000. */
   connectTimeout?: number
+  /** Abort the connect attempt. Rejects with code `CONNECT_ABORTED`. */
+  signal?: AbortSignal
   /** TCP keepalive: `false` turns it off, a number sets the initial delay in ms. Default 60000. */
   keepAlive?: boolean | number
 }
@@ -38,7 +40,8 @@ const DEFAULT_KEEPALIVE_DELAY = 60_000
 
 /**
  * Open a TCP or TLS connection to a Db2 server and wrap it in a transport.
- * Rejects with Db2ConnectionError (`CONNECT_FAILED` or `CONNECT_TIMEOUT`).
+ * Rejects with Db2ConnectionError (`CONNECT_FAILED`, `CONNECT_TIMEOUT` or
+ * `CONNECT_ABORTED`).
  */
 export function connectSocket(options: SocketTransportOptions): Promise<StreamTransport> {
   return openSocket(options, (socket) => {
@@ -66,32 +69,51 @@ function openSocket<T>(
   options: SocketTransportOptions,
   wrap: (socket: net.Socket) => T,
 ): Promise<T> {
-  const { host, port } = options
+  const { host, port, signal } = options
   const timeout = options.connectTimeout ?? DEFAULT_CONNECT_TIMEOUT
   const secure = options.ssl !== undefined && options.ssl !== false
   const connectEvent = secure ? 'secureConnect' : 'connect'
   return new Promise((resolve, reject) => {
-    const socket = secure
-      ? tls.connect({ ...tlsSettings(host, options.ssl), host, port })
-      : net.connect({ host, port })
+    if (signal?.aborted) return reject(abortError(host, port, signal))
+    let socket: net.Socket
+    try {
+      socket = secure
+        ? tls.connect({ ...tlsSettings(host, options.ssl), host, port })
+        : net.connect({ host, port })
+    } catch (err) {
+      // e.g. an invalid port, thrown synchronously by net.connect
+      return reject(connectError(host, port, err as NodeJS.ErrnoException))
+    }
     const onTimeout = () => done(timeoutError(host, port, timeout))
     const timer = timeout > 0 ? setTimeout(onTimeout, timeout) : undefined
     const onError = (err: NodeJS.ErrnoException) => done(connectError(host, port, err))
+    const onAbort = () => done(abortError(host, port, signal!))
     const onConnect = () => done()
     function done(error?: Db2ConnectionError) {
       clearTimeout(timer)
       socket.off('error', onError)
       socket.off(connectEvent, onConnect)
-      if (error) {
-        socket.destroy()
-        reject(error)
-        return
+      signal?.removeEventListener('abort', onAbort)
+      if (!error) {
+        try {
+          configure(socket, options)
+          return resolve(wrap(socket))
+        } catch (err) {
+          error = connectError(host, port, err as NodeJS.ErrnoException)
+        }
       }
-      configure(socket, options)
-      resolve(wrap(socket))
+      socket.destroy()
+      reject(error)
     }
     socket.once('error', onError)
     socket.once(connectEvent, onConnect)
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
+function abortError(host: string, port: number, signal: AbortSignal) {
+  return new Db2ConnectionError('CONNECT_ABORTED', `connecting to ${host}:${port} was aborted`, {
+    cause: signal.reason,
   })
 }
 

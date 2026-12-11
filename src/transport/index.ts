@@ -1,5 +1,5 @@
 // Transport: sockets, TLS and cutting the byte stream into DSS frames.
-export type { Transport } from './types'
+export type { ReadFrameOptions, Transport } from './types'
 export { StreamTransport } from './stream-transport'
 export type { StreamTransportOptions } from './stream-transport'
 export { connectSocket } from './socket'

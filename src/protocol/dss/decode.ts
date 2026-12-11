@@ -18,6 +18,10 @@ export function decodeDss(buf: Uint8Array, offset = 0): Dss {
     throw new Db2ProtocolError('incomplete DSS', { offset })
   }
   const format = buf[offset + 3]!
+  // The high bit of the format byte is reserved; seeing it set means the
+  // stream is out of step.
+  if (format & 0x80)
+    throw new Db2ProtocolError('reserved DSS format bit is set', { offset: offset + 3 })
   const type = format & 0x0f
   if (!isDssType(type))
     throw new Db2ProtocolError(`unknown DSS type ${type}`, { offset: offset + 3 })

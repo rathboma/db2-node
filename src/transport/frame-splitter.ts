@@ -18,6 +18,11 @@ export interface FrameSplitterOptions {
  * segments). Chunks may split a frame anywhere, including inside a header.
  * Bytes are copied into one growing buffer, and a scan resumes where it
  * stopped, so a large frame that arrives in many chunks costs linear time.
+ *
+ * Every frame is buffered whole, so a DSS (with all its continuation
+ * segments) must fit in `maxFrameBytes`, and costs about three times its
+ * size while it is cut and decoded. Large LOBs that arrive as one continued
+ * DSS will need a streaming read path before LOB support lands.
  */
 export class DssFrameSplitter {
   private buf: Buffer = Buffer.alloc(0)
@@ -51,6 +56,14 @@ export class DssFrameSplitter {
       this.state = newFrameScanState()
     }
     if (this.start === this.end) this.reset()
+    else if (this.buf.length > RETAIN_CAPACITY && this.bufferedBytes < RETAIN_CAPACITY / 4) {
+      // A large frame just left: keep the small partial one in a small buffer.
+      const next = Buffer.allocUnsafe(Math.max(INITIAL_CAPACITY, this.bufferedBytes * 2))
+      this.buf.copy(next, 0, this.start, this.end)
+      this.buf = next
+      this.end -= this.start
+      this.start = 0
+    }
     return frames
   }
 

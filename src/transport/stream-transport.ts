@@ -4,7 +4,7 @@ import { createTracer } from '../trace'
 import type { TraceOption, Tracer } from '../trace'
 import { scanFrame } from './frame-scan'
 import { DssFrameSplitter } from './frame-splitter'
-import type { Transport } from './types'
+import type { ReadFrameOptions, Transport } from './types'
 
 export interface StreamTransportOptions {
   /** The connection's `trace` option. Unset follows `DB2_NODE_TRACE`. */
@@ -79,7 +79,9 @@ export class StreamTransport implements Transport {
     this.tracer.event(message)
   }
 
-  readFrame(): Promise<Buffer> {
+  readFrame(options: ReadFrameOptions = {}): Promise<Buffer> {
+    const { signal } = options
+    if (signal?.aborted) return Promise.reject(abortReason(signal))
     const frame = this.frames.shift()
     if (frame) {
       this.queuedBytes -= frame.length
@@ -87,7 +89,20 @@ export class StreamTransport implements Transport {
       return Promise.resolve(frame)
     }
     if (this.failure) return Promise.reject(this.failure)
-    return new Promise((resolve, reject) => this.waiters.push({ resolve, reject }))
+    return new Promise((resolve, reject) => {
+      const onAbort = () => {
+        const i = this.waiters.indexOf(waiter)
+        if (i >= 0) this.waiters.splice(i, 1)
+        reject(abortReason(signal!))
+      }
+      const settle = () => signal?.removeEventListener('abort', onAbort)
+      const waiter: Waiter = {
+        resolve: (f) => (settle(), resolve(f)),
+        reject: (e) => (settle(), reject(e)),
+      }
+      signal?.addEventListener('abort', onAbort, { once: true })
+      this.waiters.push(waiter)
+    })
   }
 
   async *[Symbol.asyncIterator](): AsyncIterator<Buffer> {
@@ -105,6 +120,7 @@ export class StreamTransport implements Transport {
   close(): Promise<void> {
     if (this.closing) return this.closing
     this.fail(new Db2ConnectionError('CLOSED', 'connection closed'))
+    this.discardUnread()
     this.tracer.event('close')
     this.closing = new Promise((resolve) => {
       if (this.stream.destroyed) return resolve()
@@ -121,10 +137,23 @@ export class StreamTransport implements Transport {
 
   destroy(error?: Error): void {
     this.fail(error ?? new Db2ConnectionError('CLOSED', 'connection destroyed'))
+    this.discardUnread()
     this.stream.destroy()
   }
 
+  /**
+   * After a local close, unread frames belong to nobody. Drop them and let
+   * the stream flow, so a paused stream can still see the peer's end.
+   */
+  private discardUnread() {
+    this.frames.length = 0
+    this.queuedBytes = 0
+    this.stream.resume()
+  }
+
   private onData(chunk: Buffer) {
+    // After a local close or a failure, incoming bytes are dropped. After the
+    // server's end there are none.
     if (this.failure) return
     let frames: Buffer[]
     try {
@@ -173,6 +202,11 @@ export class StreamTransport implements Transport {
     }
     for (const waiter of this.waiters.splice(0)) waiter.reject(error)
   }
+}
+
+function abortReason(signal: AbortSignal): Error {
+  const reason: unknown = signal.reason
+  return reason instanceof Error ? reason : new Error('read aborted', { cause: reason })
 }
 
 function isCleanEnd(err: Db2ConnectionError): boolean {

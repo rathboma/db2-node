@@ -63,6 +63,15 @@ describe('DssFrameSplitter', () => {
     expect(first).toEqual(a)
   })
 
+  it('releases a large buffer once only a small partial frame is left', () => {
+    const splitter = new DssFrameSplitter()
+    const large = encodeDss({ type: 3, correlationId: 1 }, big(5_000_000))
+    splitter.push(Buffer.concat([large, hex('00 0a d0')]))
+    const held = (splitter as unknown as { buf: Buffer }).buf.length
+    expect(held).toBeLessThan(1024 * 1024)
+    expect(splitter.push(hex('01 00 02 00 04 10 41'))).toHaveLength(1)
+  })
+
   it('rejects a bad magic byte', () => {
     expect(() => new DssFrameSplitter().push(hex('00 06 d1 01 00 01'))).toThrow(Db2ProtocolError)
   })

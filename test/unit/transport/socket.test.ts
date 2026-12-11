@@ -130,4 +130,29 @@ describe('connectSocket', () => {
     const err = (await transport.readFrame().catch((e: unknown) => e)) as Db2ConnectionError
     expect(err.code).toBe('CLOSED_BY_SERVER')
   })
+
+  it('reports an invalid port as a connection error', async () => {
+    const err = (await connectSocket({ host: '127.0.0.1', port: 70000, trace: false }).catch(
+      (e: unknown) => e,
+    )) as Db2ConnectionError
+    expect(err).toBeInstanceOf(Db2ConnectionError)
+    expect(err.code).toBe('CONNECT_FAILED')
+  })
+
+  it('stops connecting when the signal aborts', async () => {
+    const sockets: net.Socket[] = []
+    const port = await listen(net.createServer((s) => sockets.push(s.on('error', () => {}))))
+    cleanup.push(() => sockets.forEach((s) => s.destroy()))
+    const controller = new AbortController()
+    const pending = connectSocket({
+      host: '127.0.0.1',
+      port,
+      ssl: true,
+      trace: false,
+      signal: controller.signal,
+    })
+    setTimeout(() => controller.abort(), 20)
+    const err = (await pending.catch((e: unknown) => e)) as Db2ConnectionError
+    expect(err.code).toBe('CONNECT_ABORTED')
+  })
 })

@@ -7,6 +7,8 @@ export type ConnectionErrorCode =
   | 'CONNECT_FAILED'
   /** Connecting (TCP plus TLS handshake) took longer than `connectTimeout`. */
   | 'CONNECT_TIMEOUT'
+  /** The caller aborted the connect attempt with its AbortSignal. */
+  | 'CONNECT_ABORTED'
   /** The socket failed after it was connected, e.g. `ECONNRESET`. */
   | 'SOCKET_ERROR'
   /** The server closed the connection. */

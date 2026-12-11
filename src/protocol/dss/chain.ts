@@ -1,6 +1,8 @@
 import { encodeDss } from './encode'
 import { DssType } from './types'
 
+const MAX_ID = 0xffff
+
 /** One DSS to send in a request chain. */
 export interface ChainEntry {
   type: DssType
@@ -27,7 +29,8 @@ export interface RequestChain {
 /**
  * Encode several DSSs as one request chain (DDM: chained DSSs), so they go to
  * the server in one round trip. Correlation ids start at `firstCorrelationId`
- * and go up by one for each entry that does not set `sameCorrelator`. Every
+ * and go up by one for each entry that does not set `sameCorrelator`,
+ * wrapping from 65535 to 1. A session can pass the id after the last one used. Every
  * DSS but the last has the chained flag; a DSS whose successor shares its
  * correlation id has the same-correlator flag.
  */
@@ -39,9 +42,18 @@ export function buildRequestChain(
   if (entries[0]!.sameCorrelator)
     throw new RangeError('the first DSS of a chain has no correlator to share')
   const correlationIds: number[] = []
+  if (
+    !Number.isInteger(firstCorrelationId) ||
+    firstCorrelationId < 1 ||
+    firstCorrelationId > MAX_ID
+  ) {
+    throw new RangeError(`first correlation id ${firstCorrelationId} is not 1-65535`)
+  }
   let id = firstCorrelationId - 1
   for (const entry of entries) {
-    if (!entry.sameCorrelator) id++
+    // Ids are 2 bytes; after X'FFFF' they wrap to 1, so a long-lived session
+    // can keep counting. 0 is never used.
+    if (!entry.sameCorrelator) id = id >= MAX_ID ? 1 : id + 1
     correlationIds.push(id)
   }
   const parts = entries.map((entry, i) => {

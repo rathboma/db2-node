@@ -67,6 +67,10 @@ describe('encodeDss / decodeDss', () => {
     expect(() => decodeDss(hex('00 06 d0 00 00 01'))).toThrow(/unknown DSS type 0/)
   })
 
+  it('rejects the reserved format bit', () => {
+    expect(() => decodeDss(hex('00 06 d0 81 00 01'))).toThrow(/reserved/)
+  })
+
   it('decodes an incomplete DSS as a protocol error', () => {
     expect(() => decodeDss(hex('00 0a d0 01 00 01 00'))).toThrow(/incomplete DSS/)
   })

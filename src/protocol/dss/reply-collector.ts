@@ -62,6 +62,12 @@ export class ReplyCollector {
         `reply has correlation id ${dss.correlationId}, which was not requested`,
       )
     }
+    const previous = this.order.at(-1)
+    if (previous?.sameCorrelator && previous.correlationId !== dss.correlationId) {
+      throw new Db2ProtocolError(
+        `reply DSS said the next one shares correlation id ${previous.correlationId}, got ${dss.correlationId}`,
+      )
+    }
     const index = this.expected.indexOf(dss.correlationId)
     if (index < this.last) {
       throw new Db2ProtocolError(
@@ -78,7 +84,8 @@ export class ReplyCollector {
 
 /**
  * Read frames until the reply chain for `expected` is complete. `readFrame`
- * is normally `Transport.readFrame`, which returns whole DSS frames.
+ * is normally `Transport.readFrame`, which returns whole DSS frames. If this
+ * throws, the position in the stream is unknown: destroy the transport.
  */
 export async function collectReplies(
   readFrame: () => Promise<Uint8Array>,

@@ -52,6 +52,17 @@ describe('buildRequestChain', () => {
     ])
   })
 
+  it('wraps correlation ids from 65535 to 1', () => {
+    const chain = buildRequestChain(
+      [
+        { type: DssType.REQUEST, payload: obj(0x200a) },
+        { type: DssType.REQUEST, payload: obj(0x200a) },
+      ],
+      0xffff,
+    )
+    expect(chain.correlationIds).toEqual([0xffff, 1])
+  })
+
   it('refuses chains that cannot be encoded', () => {
     expect(() => buildRequestChain([])).toThrow(RangeError)
     expect(() =>
@@ -112,6 +123,14 @@ describe('ReplyCollector', () => {
     expect(() => c.add(decode(reply(DssType.REPLY, 1, true)))).toThrow(/out of order/)
     c.add(decode(reply(DssType.REPLY, 2, false)))
     expect(() => c.add(decode(reply(DssType.REPLY, 2, false)))).toThrow(Db2ProtocolError)
+  })
+
+  it('rejects a reply that breaks the same-correlator promise', () => {
+    const c = new ReplyCollector([1, 2])
+    c.add(
+      decode(encodeDss({ type: 2, correlationId: 1, chained: true, sameCorrelator: true }, obj(1))),
+    )
+    expect(() => c.add(decode(reply(DssType.REPLY, 2, false)))).toThrow(/shares correlation id 1/)
   })
 
   it('needs at least one expected reply', () => {
