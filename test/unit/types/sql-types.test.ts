@@ -5,7 +5,7 @@ describe('SQL type names', () => {
   it.each([
     [SqlType.FLOAT, 4, 0, 'REAL'],
     [SqlType.FLOAT + 1, 8, 0, 'DOUBLE'],
-    [SqlType.CHAR, 8, 0, 'CHAR FOR BIT DATA'],
+    [SqlType.CHAR, 8, 0, 'CHARACTER FOR BIT DATA'],
     [SqlType.VARCHAR + 1, 8, 1208, 'VARCHAR'],
     [SqlType.LONG_VARCHAR, 10, 65535, 'LONG VARCHAR FOR BIT DATA'],
     [SqlType.DECFLOAT, 16, 0, 'DECFLOAT'],

@@ -29,7 +29,7 @@ describe('parseSqldard', () => {
     expect(byName.C_VARCHAR).toMatchObject({ length: 200, ccsid: 1208 })
     expect(byName.C_VARGRAPHIC).toMatchObject({ length: 100, ccsid: 1200 })
     expect(byName.C_TIMESTAMP12).toMatchObject({ length: 32, scale: 12 })
-    expect(byName.C_CHAR_BIT).toMatchObject({ ccsid: 0, typeName: 'CHAR FOR BIT DATA' })
+    expect(byName.C_CHAR_BIT).toMatchObject({ ccsid: 0, typeName: 'CHARACTER FOR BIT DATA' })
     expect(byName.C_BLOB).toMatchObject({ length: 1048576 })
     // A SELECT without parameter markers describes no input.
     expect(input).toBeUndefined()

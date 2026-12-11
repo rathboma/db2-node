@@ -48,9 +48,12 @@ describeWithClp('default')('data types: reading the seed', () => {
         expect(c.scale).toBe(scale)
       } else if (typeName === 'BOOLEAN') {
         expect(c.typeName).toBe('SMALLINT')
+      } else if (typeName === 'DATE' || typeName === 'TIME') {
+        // The catalog has the stored size (4, 3); the SQLDA the character length.
+        expect(c.length, String(name)).toBe(typeName === 'DATE' ? 10 : 8)
       } else if (typeName !== 'XML') {
-        expect(c.length, String(name)).toBe(length)
-        expect(c.typeName.startsWith(String(typeName).trim())).toBe(true)
+        expect.soft(c.length, String(name)).toBe(length)
+        expect.soft(c.typeName, String(name)).toMatch(new RegExp(`^${String(typeName).trim()}`))
       }
     })
   })

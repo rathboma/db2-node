@@ -38,6 +38,7 @@ export const SqlType = {
 const NAMES = new Map<number, string>(
   Object.entries(SqlType).map(([name, code]) => [code, name.replace(/_/g, ' ')]),
 )
+NAMES.set(SqlType.CHAR, 'CHARACTER')
 
 /** CCSID that marks character data as binary (FOR BIT DATA). */
 const BIT_DATA_CCSIDS = new Set([0, 65535])
