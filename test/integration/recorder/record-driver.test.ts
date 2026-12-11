@@ -99,7 +99,7 @@ describe.runIf(recording && hasDb2Server('default'))('record driver fixtures', (
     const header = [
       'Recorded by test/integration/recorder/record-driver.test.ts (pnpm fixtures:record). Do not edit.',
       `Scenario: ${scenario.name}. ${scenario.description}`,
-      `Client: db2-node. Server: Db2 LUW ${conn.server.productId}.`,
+      `Client: db2-js. Server: Db2 LUW ${conn.server.productId}.`,
       'Credentials are masked with * bytes.',
     ].join('\n')
     writeFileSync(

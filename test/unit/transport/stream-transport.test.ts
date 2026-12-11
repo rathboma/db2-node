@@ -39,9 +39,9 @@ describe('StreamTransport', () => {
     for (const b of f) peer.send(Buffer.from([b]))
     await transport.readFrame()
     await transport.write(frame(1))
-    expect(lines.filter((l) => l.startsWith('db2-node'))).toEqual([
-      `db2-node #1 << recv ${f.length} bytes`,
-      `db2-node #2 >> send ${f.length} bytes`,
+    expect(lines.filter((l) => l.startsWith('db2-js'))).toEqual([
+      `db2-js #1 << recv ${f.length} bytes`,
+      `db2-js #2 >> send ${f.length} bytes`,
     ])
     expect(lines.join('\n')).toContain('RPYDSS corr=7')
   })

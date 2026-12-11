@@ -1,10 +1,10 @@
-# db2-node
+# db2-js
 
 A Db2 driver for Node.js, written in pure TypeScript. No native code, no IBM client download, no compiler.
 
 It talks to Db2 directly over the network using DRDA, the same protocol IBM's own drivers use. That means it installs anywhere Node runs, and bundles cleanly into Electron apps like [Beekeeper Studio](https://github.com/beekeeper-studio/beekeeper-studio).
 
-> **Status:** not on npm yet. The package name is still being decided (`db2-node` is taken on npm). For now, [install it from GitHub](#install).
+> **Status:** not on npm yet. For now, [install it from GitHub](#install).
 
 ## Features
 
@@ -33,7 +33,7 @@ Until it's published to npm, install it from GitHub, pinned to a commit:
 
 ```json
 "dependencies": {
-  "db2-node": "git+https://github.com/rathboma/db2-node.git#<commit-sha>"
+  "db2-js": "git+https://github.com/rathboma/db2-node.git#<commit-sha>"
 }
 ```
 
@@ -42,7 +42,7 @@ It builds itself on install. With pnpm, allow it to run build scripts.
 ## Quick start
 
 ```ts
-import { connect } from 'db2-node'
+import { connect } from 'db2-js'
 
 const conn = await connect({
   host: 'localhost',
@@ -109,7 +109,7 @@ const { outParameters, resultSets } = await conn.call('CALL app.order_totals(?, 
 ### Connection pool
 
 ```ts
-import { createPool } from 'db2-node'
+import { createPool } from 'db2-js'
 
 const pool = createPool(
   { host: 'localhost', database: 'SAMPLE', user: 'db2inst1', password: 'secret' },
@@ -136,7 +136,7 @@ A cancelled query fails with `code: 'CANCELLED'`. On Db2 LUW the server stops th
 ### Errors
 
 ```ts
-import { Db2SqlError } from 'db2-node'
+import { Db2SqlError } from 'db2-js'
 
 try {
   await conn.query('SELECT * FROM nope')
@@ -157,7 +157,7 @@ Every type and method is in the API reference. Build it with `pnpm docs:api` (it
 
 IBM's official Node driver is [`ibm_db`](https://github.com/ibmdb/node-ibm_db). It's a native addon that wraps IBM's CLI/ODBC driver. It's mature and covers more ground, but it needs IBM's native client on every machine.
 
-|                                                                | db2-node                                               | ibm_db                                                                 |
+|                                                                | db2-js                                               | ibm_db                                                                 |
 | -------------------------------------------------------------- | ------------------------------------------------------ | ---------------------------------------------------------------------- |
 | Native code                                                    | ✅ None, pure TypeScript                               | Native addon plus IBM's CLI driver                                     |
 | Install                                                        | Plain JS package                                       | Downloads IBM's clidriver during `npm install`                         |

@@ -45,7 +45,7 @@ export interface ConnectOptions {
   signal?: AbortSignal
   /** TCP keepalive: `false` turns it off, a number sets the delay in ms. Default 60000. */
   keepAlive?: boolean | number
-  /** Name the server shows for this client (EXTNAM), e.g. in `LIST APPLICATIONS`. Default `db2-node`. */
+  /** Name the server shows for this client (EXTNAM), e.g. in `LIST APPLICATIONS`. Default `db2-js`. */
   applicationName?: string
   /** Protocol trace; see DEVELOPMENT.md#protocol-tracing. Unset follows `DB2_NODE_TRACE`. */
   trace?: TraceOption
@@ -119,7 +119,7 @@ export interface NormalizedOptions extends Required<
 
 export const DEFAULT_PORT = 50000
 export const DEFAULT_CONNECT_TIMEOUT = 30_000
-export const DEFAULT_APPLICATION_NAME = 'db2-node'
+export const DEFAULT_APPLICATION_NAME = 'db2-js'
 const MECHANISMS: readonly SecurityMechanism[] = ['auto', 'USRIDPWD', 'EUSRIDPWD']
 const ALGORITHMS: readonly EncryptionAlgorithm[] = ['auto', 'AES', 'DES']
 /**

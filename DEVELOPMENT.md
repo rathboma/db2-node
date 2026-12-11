@@ -1,4 +1,4 @@
-# Developing db2-node
+# Developing db2-js
 
 How the code is laid out, how to run the tests, and the rules the code follows.
 

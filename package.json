@@ -1,5 +1,5 @@
 {
-  "name": "db2-node",
+  "name": "db2-js",
   "version": "0.0.0",
   "description": "Pure TypeScript Db2 driver. No native dependencies.",
   "license": "Apache-2.0",

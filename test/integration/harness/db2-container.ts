@@ -60,7 +60,7 @@ export async function startDb2Container(
     ])
     .withWaitStrategy(Wait.forLogMessage(/Setup has completed/))
     .withStartupTimeout(STARTUP_TIMEOUT_MS)
-    .withLabels({ 'db2-node.profile': profile })
+    .withLabels({ 'db2-js.profile': profile })
     .start()
 
   try {

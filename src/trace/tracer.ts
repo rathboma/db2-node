@@ -44,11 +44,11 @@ export function createTracer(option?: TraceOption, env: NodeJS.ProcessEnv = proc
     enabled: true,
     bytes(direction, buf) {
       const arrow = direction === 'send' ? '>>' : '<<'
-      sink(`db2-node #${++seq} ${arrow} ${direction} ${buf.length} bytes`)
+      sink(`db2-js #${++seq} ${arrow} ${direction} ${buf.length} bytes`)
       for (const line of formatDss(buf)) sink(`  ${line}`)
     },
     event(message) {
-      sink(`db2-node #${++seq} -- ${message}`)
+      sink(`db2-js #${++seq} -- ${message}`)
     },
   }
 }

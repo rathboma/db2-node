@@ -1,6 +1,6 @@
 # Recorded by test/integration/recorder/record-driver.test.ts (pnpm fixtures:record). Do not edit.
 # Scenario: driver-all-types-nn. Every seed column type, NOT NULL.
-# Client: db2-node. Server: Db2 LUW SQL11058.
+# Client: db2-js. Server: Db2 LUW SQL11058.
 # Credentials are masked with * bytes.
 
 @send

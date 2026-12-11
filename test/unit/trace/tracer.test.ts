@@ -33,11 +33,11 @@ describe('createTracer', () => {
     tracer.bytes('send', dss(ddm(0x1041)))
     tracer.bytes('recv', dss(ddm(0x1443), { type: 2 }))
     expect(lines).toEqual([
-      'db2-node #1 -- connect localhost:50000',
-      'db2-node #2 >> send 10 bytes',
+      'db2-js #1 -- connect localhost:50000',
+      'db2-js #2 >> send 10 bytes',
       '  RQSDSS corr=1 len=10 @0000',
       "    X'1041' len=4 @0006",
-      'db2-node #3 << recv 10 bytes',
+      'db2-js #3 << recv 10 bytes',
       '  RPYDSS corr=1 len=10 @0000',
       "    X'1443' len=4 @0006",
     ])
@@ -46,7 +46,7 @@ describe('createTracer', () => {
   it('logs to stderr when DB2_NODE_TRACE is set', () => {
     const write = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
     createTracer(undefined, { DB2_NODE_TRACE: '1' }).event('hello')
-    expect(write).toHaveBeenCalledWith('db2-node #1 -- hello\n')
+    expect(write).toHaveBeenCalledWith('db2-js #1 -- hello\n')
   })
 
   it('lets trace: false override the environment', () => {
