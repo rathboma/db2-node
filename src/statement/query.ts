@@ -4,6 +4,9 @@ import { buildOpnqry, buildPrpsqlstt } from '../protocol/commands'
 import type { ColumnDescriptor } from '../protocol/sql'
 import { replyGroups } from '../session'
 import type { RequestOptions, Session } from '../session'
+import type { BatchOptions, BatchResult } from './batch'
+import { looksLikeCall } from './call'
+import type { CallOptions, CallResult, ResultSet } from './call'
 import { Cursor } from './cursor'
 import { readDescription } from './describe'
 import { executeImmediate } from './execute-immediate'
@@ -23,6 +26,10 @@ export interface QueryResult {
   /** Rows changed, for statements that return no rows; the number of rows for a query. */
   rowCount: number
   warnings: SqlWarning[]
+  /** For a CALL: OUT and INOUT parameter values, keyed by parameter name. */
+  outParameters?: Record<string, unknown>
+  /** For a CALL: every result set; `rows` and `columns` are the first one's. */
+  resultSets?: ResultSet[]
 }
 
 /**
@@ -74,6 +81,7 @@ export async function query(
   options: QueryOptions = {},
 ): Promise<QueryResult> {
   if (!Array.isArray(values)) throw new TypeError('parameter values must be an array')
+  if (looksLikeCall(sql)) return callResult(await call(session, sql, values, options))
   const { cursor, result, warnings } = await openCursor(session, sql, values, options)
   if (!cursor)
     return {
@@ -108,13 +116,59 @@ export async function execute(
   options: RequestOptions = {},
 ): Promise<ExecuteResult> {
   if (!Array.isArray(values)) throw new TypeError('parameter values must be an array')
-  if (values.length === 0) return executeImmediate(session, sql, options)
+  if (values.length === 0 && !looksLikeCall(sql)) return executeImmediate(session, sql, options)
   const stmt = await PreparedStatement.prepare(session, sql, options)
   try {
     const result = await stmt.execute(values, options)
     return { ...result, warnings: [...stmt.warnings, ...result.warnings] }
   } finally {
     await stmt.close().catch(() => {})
+  }
+}
+
+/** Prepare `sql` and run it once per row of values. */
+export async function executeBatch(
+  session: Session,
+  sql: string,
+  rows: readonly (readonly unknown[])[],
+  options: BatchOptions = {},
+): Promise<BatchResult> {
+  const stmt = await PreparedStatement.prepare(session, sql, options)
+  try {
+    const result = await stmt.executeBatch(rows, options)
+    return { ...result, warnings: [...stmt.warnings, ...result.warnings] }
+  } finally {
+    await stmt.close().catch(() => {})
+  }
+}
+
+/** Prepare and run a CALL, reading its OUT values and result sets. */
+export async function call(
+  session: Session,
+  sql: string,
+  values: readonly unknown[] = [],
+  options: CallOptions = {},
+): Promise<CallResult> {
+  if (!Array.isArray(values)) throw new TypeError('parameter values must be an array')
+  const stmt = await PreparedStatement.prepare(session, sql, options)
+  try {
+    const result = await stmt.call(values, options)
+    return { ...result, warnings: [...stmt.warnings, ...result.warnings] }
+  } finally {
+    await stmt.close().catch(() => {})
+  }
+}
+
+/** A CALL's result as a QueryResult: the first result set's rows, if any. */
+function callResult(result: CallResult): QueryResult {
+  const first = result.resultSets[0]
+  return {
+    rows: first?.rows ?? [],
+    columns: first?.columns ?? [],
+    rowCount: first ? first.rows.length : result.rowCount,
+    warnings: [...result.warnings, ...result.resultSets.flatMap((r) => r.warnings)],
+    outParameters: result.outParameters,
+    resultSets: result.resultSets,
   }
 }
 

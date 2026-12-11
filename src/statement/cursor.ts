@@ -67,6 +67,8 @@ export class Cursor implements AsyncIterable<ResultRow> {
     readonly columns: ColumnDescriptor[],
     private readonly options: QueryOptions,
     private readonly onClose: () => void,
+    /** False for a CALL's result sets: the caller commits once all are closed. */
+    private readonly commits: boolean,
   ) {
     this.shape = rowShaper(columns, options.rowMode)
     this.blocks = blockOptions(options)
@@ -76,7 +78,7 @@ export class Cursor implements AsyncIterable<ResultRow> {
   /**
    * A cursor from the replies to OPNQRY. If the open failed, the cursor is
    * closed on the server if it got opened, `onClose` runs, and the error is
-   * thrown.
+   * thrown. With `commits` false the cursor never commits under autocommit.
    */
   static async fromOpenReplies(
     session: Session,
@@ -85,8 +87,9 @@ export class Cursor implements AsyncIterable<ResultRow> {
     replies: readonly DdmObject[],
     options: QueryOptions,
     onClose: () => void,
+    commits = true,
   ): Promise<Cursor> {
-    const cursor = new Cursor(session, target, columns, options, onClose)
+    const cursor = new Cursor(session, target, columns, options, onClose, commits)
     try {
       cursor.absorb(replies, 'opening the query')
       if (cursor.rows.length === 0 && cursor.pendingError) throw cursor.pendingError
@@ -151,6 +154,11 @@ export class Cursor implements AsyncIterable<ResultRow> {
     return this.serial(() => this.closeNow())
   }
 
+  /** Autocommit applies to this cursor's fetches and close. */
+  private get autocommit(): boolean {
+    return this.commits && this.session.autocommit
+  }
+
   private serial<T>(run: () => Promise<T>): Promise<T> {
     const result = this.queue.then(run, run)
     this.queue = result.catch(() => {})
@@ -186,7 +194,7 @@ export class Cursor implements AsyncIterable<ResultRow> {
   private async fetch(options: RequestOptions) {
     const payload = buildCntqry(this.target, this.instance, this.blocks)
     try {
-      if (this.session.autocommit) this.uncommittedFetch = true
+      if (this.autocommit) this.uncommittedFetch = true
       const [replies] = replyGroups(
         await this.session.request([{ type: DssType.REQUEST, payload }], options),
       )
@@ -205,7 +213,7 @@ export class Cursor implements AsyncIterable<ResultRow> {
     const alive = this.session.state !== 'failed' && this.session.state !== 'closed'
     try {
       if (alive && this.opened && this.serverOpen) await this.closeOnServer()
-      else if (alive && this.uncommittedFetch && this.session.autocommit) await this.commit()
+      else if (alive && this.uncommittedFetch && this.autocommit) await this.commit()
     } finally {
       this.session.openStatements.delete(this)
       this.onClose()
@@ -213,7 +221,7 @@ export class Cursor implements AsyncIterable<ResultRow> {
   }
 
   private async closeOnServer() {
-    const autocommit = this.session.autocommit
+    const autocommit = this.autocommit
     const entries: ChainEntry[] = [
       { type: DssType.REQUEST, payload: buildClsqry(this.target, this.instance) },
     ]

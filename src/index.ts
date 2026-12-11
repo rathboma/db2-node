@@ -10,12 +10,17 @@ export type {
   TransactionOptions,
 } from './client'
 export type {
+  BatchOptions,
+  BatchResult,
+  CallOptions,
+  CallResult,
   Cursor,
   ExecuteResult,
   PreparedStatement,
   QueryOptions,
   QueryResult,
   ResultRow,
+  ResultSet,
   RowMode,
   SqlWarning,
 } from './statement'
@@ -31,6 +36,7 @@ export type {
 export type { TlsOptions } from './transport'
 export {
   Db2AuthenticationError,
+  Db2BatchError,
   Db2CancelledError,
   Db2ConnectionError,
   Db2Error,
@@ -40,6 +46,6 @@ export {
   EncodingError,
   UnsupportedCcsidError,
 } from './errors'
-export type { AuthErrorCode, ConnectionErrorCode, SqlErrorCode } from './errors'
+export type { AuthErrorCode, BatchRowError, ConnectionErrorCode, SqlErrorCode } from './errors'
 export { TypedParameter, typed } from './types'
 export type { ParameterTypeName, TypeOptions, TypedOptions } from './types'

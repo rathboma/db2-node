@@ -1,7 +1,23 @@
 import { Db2Error, Db2SqlError } from '../errors'
 import type { IsolationLevel, Session } from '../session'
-import { commit, execute, query, rollback } from '../statement'
-import type { ExecuteResult, QueryOptions, QueryResult } from '../statement'
+import {
+  call,
+  commit,
+  execute,
+  executeBatch,
+  query,
+  rollback,
+  withServerMessage,
+} from '../statement'
+import type {
+  BatchOptions,
+  BatchResult,
+  CallOptions,
+  CallResult,
+  ExecuteResult,
+  QueryOptions,
+  QueryResult,
+} from '../statement'
 import { executeArgs } from './arguments'
 import { cancellable } from './request-options'
 import type { ExecuteOptions } from './request-options'
@@ -63,11 +79,40 @@ export class Transaction {
     })
   }
 
+  /** Run a statement once per row of values, in this transaction; see Connection.executeBatch. */
+  executeBatch(
+    sql: string,
+    rows: readonly (readonly unknown[])[],
+    options: BatchOptions & ExecuteOptions = {},
+  ): Promise<BatchResult> {
+    return this.track(() =>
+      cancellable(options, (r) => executeBatch(this.session, sql, rows, { ...options, ...r })),
+    )
+  }
+
+  /** Call a stored procedure in this transaction; see Connection.call. */
+  call(sql: string, options?: CallOptions & ExecuteOptions): Promise<CallResult>
+  call(
+    sql: string,
+    values: readonly unknown[],
+    options?: CallOptions & ExecuteOptions,
+  ): Promise<CallResult>
+  call(
+    sql: string,
+    second?: readonly unknown[] | (CallOptions & ExecuteOptions),
+    third?: CallOptions & ExecuteOptions,
+  ): Promise<CallResult> {
+    return this.track(() => {
+      const [values, options] = executeArgs(second, third)
+      return cancellable(options, (r) => call(this.session, sql, values, { ...options, ...r }))
+    })
+  }
+
   private track<T>(run: () => Promise<T>): Promise<T> {
     let running: Promise<T>
     try {
       this.checkUsable()
-      running = run()
+      running = withServerMessage(this.session, run)
     } catch (err) {
       return Promise.reject(err)
     }
