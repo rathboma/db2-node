@@ -37,6 +37,7 @@ export { parseConnectionString } from './session'
 export type {
   ClientInfo,
   ConnectOptions,
+  EncryptionAlgorithm,
   IsolationLevel,
   ParsedConnectionString,
   RequestOptions,

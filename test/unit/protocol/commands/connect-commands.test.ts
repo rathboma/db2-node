@@ -93,6 +93,11 @@ describe('ACCSEC', () => {
     const encrypted = parseAccsecrd(recorded('encrypt-eusridpwd')[1]!)
     expect(encrypted.secmec).toEqual([9])
     expect(encrypted.sectkn).toHaveLength(32)
+    expect(encrypted.encalg).toEqual([1])
+    expect(refusal.encalg).toEqual([1, 2])
+    const aes = parseAccsecrd(recorded('encrypt-aes')[1]!)
+    expect(aes).toMatchObject({ secmec: [9], encalg: [2] })
+    expect(aes.sectkn).toHaveLength(64)
   })
 
   it('needs a SECMEC', () => {

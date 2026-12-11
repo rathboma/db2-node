@@ -7,7 +7,13 @@ export { sendInterrupt } from './interrupt'
 export type { Connector } from './interrupt'
 export type { Exchange } from './handshake'
 export { normalizeOptions, describeOptions, DEFAULT_PORT } from './options'
-export type { ClientInfo, ConnectOptions, NormalizedOptions, SecurityMechanism } from './options'
+export type {
+  ClientInfo,
+  ConnectOptions,
+  EncryptionAlgorithm,
+  NormalizedOptions,
+  SecurityMechanism,
+} from './options'
 export { parseConnectionString } from './connection-string'
 export type { ParsedConnectionString } from './connection-string'
 export { buildServerProfile, productVersion } from './server-profile'

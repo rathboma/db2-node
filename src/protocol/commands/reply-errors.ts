@@ -3,7 +3,7 @@ import type { AuthErrorCode, Db2Error } from '../../errors'
 import { CP, codePointName } from '../ddm'
 import type { SqlCa } from '../sql'
 import type { ReplyMessage } from './reply-message'
-import { secMecName } from './secmec'
+import { encAlgName, secMecName } from './secmec'
 
 // Reply messages are turned into errors here, in one place, so every command
 // reports server failures the same way.
@@ -116,12 +116,26 @@ export function authError(secchkcd: number): Db2AuthenticationError {
   return new Db2AuthenticationError(code, `${text} (SECCHKCD ${hex(secchkcd, 2)})`, { secchkcd })
 }
 
-/** No mechanism both sides support. */
-export function secMecError(offered: readonly number[], supported: readonly number[]) {
+/** Encryption algorithms offered and supported, when the cipher is what failed. */
+export interface EncAlgMismatch {
+  offered: readonly number[]
+  supported: readonly number[]
+}
+
+/** No mechanism (or, for an encrypted one, no cipher) both sides support. */
+export function secMecError(
+  offered: readonly number[],
+  supported: readonly number[],
+  encalg?: EncAlgMismatch,
+) {
+  const ciphers = encalg
+    ? `; for encryption the server supports ${encalg.supported.map(encAlgName).join(', ') || 'none'}, ` +
+      `the driver ${encalg.offered.map(encAlgName).join(', ')}`
+    : ''
   return new Db2AuthenticationError(
     'SECMEC_NOT_SUPPORTED',
     `server supports security mechanisms ${supported.map(secMecName).join(', ') || 'none'}; ` +
-      `the driver can use ${offered.map(secMecName).join(', ')}`,
+      `the driver can use ${offered.map(secMecName).join(', ')}${ciphers}`,
   )
 }
 
