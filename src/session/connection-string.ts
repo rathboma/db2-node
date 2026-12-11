@@ -1,4 +1,5 @@
-import type { ConnectOptions, SecurityMechanism } from './options'
+import type { ClientInfo, ConnectOptions, SecurityMechanism } from './options'
+import type { IsolationLevel } from './sections'
 
 /**
  * Parse a Db2 CLI-style connection string, such as
@@ -56,7 +57,56 @@ const KEYWORDS: Record<string, (out: Target, value: string) => void> = {
   AUTHENTICATION: (o, v) => (o.securityMechanism = parseAuthentication(v)),
   CONNECTTIMEOUT: (o, v) => (o.connectTimeout = parseSeconds(v, 'CONNECTTIMEOUT')),
   APPNAME: (o, v) => (o.applicationName = v),
-  CLIENTAPPLNAME: (o, v) => (o.applicationName = v),
+  AUTOCOMMIT: (o, v) => (o.autocommit = parseFlag(v, 'AUTOCOMMIT')),
+  TXNISOLATION: (o, v) => (o.isolation = parseIsolation(v)),
+  CURRENTSCHEMA: (o, v) => (o.currentSchema = parseName(v, 'CURRENTSCHEMA')),
+  CURRENTFUNCTIONPATH: (o, v) => (o.currentPath = parsePath(v)),
+  CLIENTUSERID: (o, v) => (clientInfo(o).user = v),
+  CLIENTWRKSTNNAME: (o, v) => (clientInfo(o).workstation = v),
+  CLIENTAPPLNAME: (o, v) => (clientInfo(o).application = v),
+}
+
+function clientInfo(o: Target): ClientInfo {
+  o.clientInfo ??= {}
+  return o.clientInfo
+}
+
+function parseFlag(value: string, key: string): boolean {
+  if (value === '1') return true
+  if (value === '0') return false
+  throw new RangeError(`${key}=${value} is not 0 or 1`)
+}
+
+/** CLI TXNISOLATION values: 1 UR, 2 CS, 4 RS, 8 RR. */
+const ISOLATION_VALUES: Record<string, IsolationLevel> = {
+  '1': 'UR',
+  '2': 'CS',
+  '4': 'RS',
+  '8': 'RR',
+}
+
+function parseIsolation(value: string): IsolationLevel {
+  const level = ISOLATION_VALUES[value]
+  if (!level) throw new RangeError(`TXNISOLATION=${value} is not 1 (UR), 2 (CS), 4 (RS) or 8 (RR)`)
+  return level
+}
+
+/**
+ * A schema name as SQL reads it: upper case unless in double quotes
+ * (`myschema` is MYSCHEMA, `"MySchema"` stays as written).
+ */
+function parseName(value: string, key: string): string {
+  const name = value.trim()
+  const quoted = /^"((?:[^"]|"")+)"$/.exec(name)
+  if (quoted) return quoted[1]!.replace(/""/g, '"')
+  if (name === '' || name.includes('"'))
+    throw new RangeError(`${key}=${value} is not a schema name`)
+  return name.toUpperCase()
+}
+
+/** `CURRENTFUNCTIONPATH=A,"b"` into schema names; commas inside quotes are not supported. */
+function parsePath(value: string): string[] {
+  return value.split(',').map((n) => parseName(n, 'CURRENTFUNCTIONPATH'))
 }
 
 function parseAuthentication(value: string): SecurityMechanism {

@@ -1,6 +1,17 @@
 import { Db2Error } from '../errors'
 import type { PackageSection } from '../protocol/commands'
 
+/** Db2 isolation levels: uncommitted read, cursor stability, read stability, repeatable read. */
+export type IsolationLevel = 'UR' | 'CS' | 'RS' | 'RR'
+
+export const ISOLATION_LEVELS: readonly IsolationLevel[] = ['UR', 'CS', 'RS', 'RR']
+
+/** The isolation digit in a NULLID package name: SYSSH100 is UR, SYSSH200 CS, ... */
+const ISOLATION_DIGIT: Record<IsolationLevel, string> = { UR: '1', CS: '2', RS: '3', RR: '4' }
+
+/** Position of the isolation digit in a package name (`SYSSH200`). */
+const DIGIT_AT = 5
+
 /**
  * The default dynamic SQL packages Db2 binds for its CLI and JDBC drivers
  * in collection NULLID. Names are SYS + size (S small, L large) + cursor
@@ -9,7 +20,10 @@ import type { PackageSection } from '../protocol/commands'
  */
 export interface PackageSet {
   collection: string
-  /** Package ids, used in order. */
+  /**
+   * Package ids at cursor stability, used in order. The sixth character is
+   * replaced with the isolation digit for the other levels.
+   */
   packages: readonly string[]
   /** Sections per package. */
   sectionsPerPackage: number
@@ -37,21 +51,46 @@ export const DEFAULT_PACKAGES: PackageSet = {
  * The last section is kept out of the pool for statements that hold nothing
  * on the server once answered (EXCSQLIMM): requests run one at a time, so
  * they can all share it, however many are queued.
+ *
+ * Isolation is chosen by package: Db2 binds the same packages once per
+ * isolation level (SYSSH100 UR, SYSSH200 CS, SYSSH300 RS, SYSSH400 RR).
+ * A section is handed out in the package of the current `isolation` and
+ * keeps it, so a prepared statement runs at the level it was prepared at.
+ * Section numbers are shared across levels: one number is never held in two
+ * packages at once.
  */
 export class SectionPool {
   private readonly free: number[] = []
   private readonly used = new Set<number>()
   private next = 0
+  private level: IsolationLevel = 'CS'
   /** Sections the pool hands out: every section but `immediate`. */
   readonly capacity: number
-  /** The section for EXCSQLIMM, shared by every immediate statement. */
-  readonly immediate: PackageSection
 
   constructor(private readonly set: PackageSet = DEFAULT_PACKAGES) {
     const total = set.packages.length * set.sectionsPerPackage
     if (total < 2) throw new RangeError('a section pool needs at least two sections')
+    for (const id of set.packages) {
+      if (id.length <= DIGIT_AT) throw new RangeError(`package id ${id} has no isolation digit`)
+    }
     this.capacity = total - 1
-    this.immediate = this.sectionAt(total - 1)
+  }
+
+  /** Isolation of the sections handed out from now on. Default CS. */
+  get isolation(): IsolationLevel {
+    return this.level
+  }
+
+  set isolation(level: IsolationLevel) {
+    if (!ISOLATION_LEVELS.includes(level)) {
+      throw new RangeError(`isolation must be one of ${ISOLATION_LEVELS.join(', ')}`)
+    }
+    this.level = level
+  }
+
+  /** The section for EXCSQLIMM at the current isolation, shared by every immediate statement. */
+  get immediate(): PackageSection {
+    return this.sectionAt(this.capacity)
   }
 
   /** Sections currently held by statements. */
@@ -95,17 +134,32 @@ export class SectionPool {
     const { set } = this
     return {
       collection: set.collection,
-      packageId: set.packages[Math.floor(index / set.sectionsPerPackage)]!,
+      packageId: withIsolation(
+        set.packages[Math.floor(index / set.sectionsPerPackage)]!,
+        this.level,
+      ),
       consistencyToken: set.consistencyToken,
       section: (index % set.sectionsPerPackage) + 1,
     }
   }
 
   private indexOf(section: PackageSection): number | undefined {
-    const pkg = this.set.packages.indexOf(section.packageId)
+    const pkg = this.set.packages.findIndex(
+      (id) => withIsolation(id, isolationOf(section.packageId)) === section.packageId,
+    )
     if (pkg < 0 || section.collection !== this.set.collection) return undefined
     if (section.section < 1 || section.section > this.set.sectionsPerPackage) return undefined
     const index = pkg * this.set.sectionsPerPackage + section.section - 1
     return index < this.capacity ? index : undefined
   }
+}
+
+function withIsolation(packageId: string, level: IsolationLevel | undefined): string {
+  if (!level) return packageId
+  return packageId.slice(0, DIGIT_AT) + ISOLATION_DIGIT[level] + packageId.slice(DIGIT_AT + 1)
+}
+
+function isolationOf(packageId: string): IsolationLevel | undefined {
+  const digit = packageId[DIGIT_AT]
+  return ISOLATION_LEVELS.find((level) => ISOLATION_DIGIT[level] === digit)
 }

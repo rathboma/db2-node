@@ -21,7 +21,13 @@ export async function executeImmediate(
   const ctx = session.sql
   const section = session.sections.immediate
   const { command, data } = buildExcsqlimm(
-    { rdbnam: ctx.rdbnam, section, sql, singleByteText: !ctx.sqlMixed },
+    {
+      rdbnam: ctx.rdbnam,
+      section,
+      sql,
+      singleByteText: !ctx.sqlMixed,
+      allowCommit: session.transaction.sqlCommitAllowed,
+    },
     ctx.ddmCodec,
     ctx.sqlCodec,
   )

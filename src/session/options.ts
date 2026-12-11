@@ -1,6 +1,8 @@
 import { inspect } from 'node:util'
 import type { TraceOption } from '../trace'
 import type { TlsOptions } from '../transport'
+import { ISOLATION_LEVELS } from './sections'
+import type { IsolationLevel } from './sections'
 
 /** How credentials are sent. */
 export type SecurityMechanism =
@@ -34,18 +36,47 @@ export interface ConnectOptions {
   applicationName?: string
   /** Protocol trace; see README. Unset follows `DB2_NODE_TRACE`. */
   trace?: TraceOption
+  /** Commit after every statement. Default true. */
+  autocommit?: boolean
+  /** Isolation level: UR, CS, RS or RR. Default CS. */
+  isolation?: IsolationLevel
+  /** Default schema for unqualified names (`SET SCHEMA`), exactly as stored (case-sensitive). */
+  currentSchema?: string
+  /** Schemas searched for unqualified functions, types and procedures (`SET PATH`), in order. */
+  currentPath?: readonly string[]
+  /** Client information the server shows in monitoring (`MON_GET_CONNECTION`). */
+  clientInfo?: ClientInfo
 }
+
+/**
+ * Client information (`SET CLIENT ...`), shown in `MON_GET_CONNECTION` and
+ * the `CURRENT CLIENT_*` special registers. The server keeps up to 255 bytes
+ * of each and cuts longer values.
+ */
+export interface ClientInfo {
+  /** CLIENT_USERID: the end user, when the connection's user is a shared one. */
+  user?: string
+  /** CLIENT_WRKSTNNAME: the client machine. */
+  workstation?: string
+  /** CLIENT_APPLNAME: the application. Not the same as `applicationName` (EXTNAM). */
+  application?: string
+}
+
+type OptionalSettings = 'currentSchema' | 'currentPath' | 'clientInfo'
 
 /**
  * Options with defaults filled in. Logging it (`util.inspect`, `JSON.stringify`,
  * `toString`) shows no password or TLS key material.
  */
 export interface NormalizedOptions extends Required<
-  Omit<ConnectOptions, 'signal' | 'trace' | 'ssl'>
+  Omit<ConnectOptions, 'signal' | 'trace' | 'ssl' | OptionalSettings>
 > {
   ssl: false | TlsOptions
   signal: AbortSignal | undefined
   trace: TraceOption | undefined
+  currentSchema: string | undefined
+  currentPath: readonly string[] | undefined
+  clientInfo: ClientInfo | undefined
 }
 
 export const DEFAULT_PORT = 50000
@@ -86,6 +117,7 @@ export function normalizeOptions(options: ConnectOptions): NormalizedOptions {
   const applicationName = options.applicationName ?? DEFAULT_APPLICATION_NAME
   if (typeof applicationName !== 'string') throw new TypeError('applicationName must be a string')
   const out = {
+    ...sessionSettings(options),
     host,
     port,
     database,
@@ -134,4 +166,50 @@ function requireString(value: unknown, name: string): string {
   if (typeof value !== 'string' || value.trim() === '')
     throw new TypeError(`${name} must be a non-empty string`)
   return value.trim()
+}
+
+/** Transaction settings and special registers, checked. */
+function sessionSettings(options: ConnectOptions) {
+  const autocommit = options.autocommit ?? true
+  if (typeof autocommit !== 'boolean') throw new TypeError('autocommit must be a boolean')
+  return {
+    autocommit,
+    isolation: checkIsolation(options.isolation ?? 'CS'),
+    currentSchema: optionalString(options.currentSchema, 'currentSchema'),
+    currentPath: checkPath(options.currentPath),
+    clientInfo: checkClientInfo(options.clientInfo),
+  }
+}
+
+/** Throws RangeError unless `level` is UR, CS, RS or RR. */
+export function checkIsolation(level: unknown): IsolationLevel {
+  if (!ISOLATION_LEVELS.includes(level as IsolationLevel)) {
+    throw new RangeError(`isolation must be one of ${ISOLATION_LEVELS.join(', ')}`)
+  }
+  return level as IsolationLevel
+}
+
+function optionalString(value: unknown, name: string): string | undefined {
+  if (value === undefined) return undefined
+  if (typeof value !== 'string') throw new TypeError(`${name} must be a string`)
+  return value
+}
+
+function checkPath(path: unknown): readonly string[] | undefined {
+  if (path === undefined) return undefined
+  if (!Array.isArray(path) || path.some((p) => typeof p !== 'string' || p === '')) {
+    throw new TypeError('currentPath must be an array of schema names')
+  }
+  return [...(path as string[])]
+}
+
+function checkClientInfo(info: unknown): ClientInfo | undefined {
+  if (info === undefined) return undefined
+  if (info === null || typeof info !== 'object') throw new TypeError('clientInfo must be an object')
+  const { user, workstation, application } = info as ClientInfo
+  return {
+    user: optionalString(user, 'clientInfo.user'),
+    workstation: optionalString(workstation, 'clientInfo.workstation'),
+    application: optionalString(application, 'clientInfo.application'),
+  }
 }

@@ -8,8 +8,10 @@ import { replyGroups } from './replies'
 import type { NormalizedOptions } from './options'
 import type { ServerProfile } from './server-profile'
 import { SectionPool } from './sections'
+import type { IsolationLevel } from './sections'
 import { sqlContext } from './sql-context'
 import type { SqlContext } from './sql-context'
+import { TransactionState } from './transaction-state'
 
 /**
  * `connecting`: handshake in progress. `ready`: idle. `busy`: requests are
@@ -53,8 +55,8 @@ export class Session {
   private sqlValue: SqlContext | undefined
   /** Package sections for statements and cursors on this connection. */
   readonly sections = new SectionPool()
-  /** Commit after every statement. On by default, as in the CLI and JDBC drivers. */
-  autocommit = true
+  /** Unit-of-work tracking, autocommit and the RDBCMTOK policy. */
+  readonly transaction = new TransactionState()
 
   private constructor(private readonly transport: Transport) {
     // A server that drops an idle connection fails the session right away.
@@ -89,8 +91,28 @@ export class Session {
       session.fail(error)
       throw error
     }
+    session.autocommit = options.autocommit
+    session.isolation = options.isolation
     session.stateValue = 'ready'
     return session
+  }
+
+  /** Commit after every statement; see TransactionState.autocommit. */
+  get autocommit(): boolean {
+    return this.transaction.autocommit
+  }
+
+  set autocommit(on: boolean) {
+    this.transaction.autocommit = on
+  }
+
+  /** Isolation of statements sent from now on (the package they run in). Default CS. */
+  get isolation(): IsolationLevel {
+    return this.sections.isolation
+  }
+
+  set isolation(level: IsolationLevel) {
+    this.sections.isolation = level
   }
 
   get state(): SessionState {
@@ -226,6 +248,7 @@ export class Session {
         () => this.transport.readFrame({ signal }),
         chain.expectedReplies,
       )
+      this.transaction.observe(collector)
       return { chain, collector }
     } catch (err) {
       // The position in the reply stream is unknown: the conversation is over.
