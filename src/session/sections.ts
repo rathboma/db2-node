@@ -70,10 +70,11 @@ export function packagesIn(collection: string, base: PackageSet = DEFAULT_PACKAG
 
 /**
  * The packages for a server: large ones on Db2 for z/OS, small ones on LUW
- * and IBM i (as IBM's drivers choose), in `collection` when one is given.
+ * and IBM i (as IBM's drivers choose) unless `large` says otherwise, in
+ * `collection` when one is given.
  */
-export function packagesFor(product: string, collection?: string): PackageSet {
-  const base = product === 'ZOS' ? ZOS_PACKAGES : DEFAULT_PACKAGES
+export function packagesFor(product: string, collection?: string, large?: boolean): PackageSet {
+  const base = (large ?? product === 'ZOS') ? ZOS_PACKAGES : DEFAULT_PACKAGES
   return collection ? packagesIn(collection, base) : base
 }
 

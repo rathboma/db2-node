@@ -65,6 +65,13 @@ export interface ConnectOptions {
    * into their own collection; CLI keyword `CURRENTPACKAGESET`.
    */
   packageCollection?: string
+  /**
+   * Use the large packages `SYSLHxyy` (385 sections each) instead of
+   * `SYSSHxyy` (65). Default: large on Db2 for z/OS, as IBM's JDBC driver
+   * does there, small elsewhere. Set false on a z/OS site that bound only
+   * the small ones (SQLCODE -805 for `SYSLH200`).
+   */
+  largePackages?: boolean
 }
 
 /**
@@ -81,7 +88,7 @@ export interface ClientInfo {
   application?: string
 }
 
-type OptionalSettings = 'currentSchema' | 'currentPath' | 'clientInfo'
+type OptionalSettings = 'currentSchema' | 'currentPath' | 'clientInfo' | 'largePackages'
 
 /**
  * Options with defaults filled in. Logging it (`util.inspect`, `JSON.stringify`,
@@ -96,6 +103,7 @@ export interface NormalizedOptions extends Required<
   currentSchema: string | undefined
   currentPath: readonly string[] | undefined
   clientInfo: ClientInfo | undefined
+  largePackages: boolean | undefined
 }
 
 export const DEFAULT_PORT = 50000
@@ -202,7 +210,14 @@ function sessionSettings(options: ConnectOptions) {
     clientInfo: checkClientInfo(options.clientInfo),
     types: checkTypeOptions(options.types),
     packageCollection: checkCollection(options.packageCollection),
+    largePackages: checkLargePackages(options.largePackages),
   }
+}
+
+function checkLargePackages(value: unknown): boolean | undefined {
+  if (value !== undefined && typeof value !== 'boolean')
+    throw new TypeError('largePackages must be a boolean')
+  return value
 }
 
 /** PKGNAMCSN in its fixed form holds an 18-byte collection name. */

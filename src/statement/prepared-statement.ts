@@ -27,6 +27,7 @@ import { isOutput, parameterData } from './parameters'
 import { executeResult, warningsOf } from './result'
 import type { ExecuteResult, SqlWarning } from './result'
 import { checkEndUnitOfWork, commitEntry } from './unit-of-work'
+import { Reprepare } from './reprepare'
 
 const request = (payload: Buffer): ChainEntry => ({ type: DssType.REQUEST, payload })
 const data = (payload: Buffer): ChainEntry => ({
@@ -44,6 +45,7 @@ const data = (payload: Buffer): ChainEntry => ({
 export class PreparedStatement {
   private cursor: Cursor | undefined
   private closed = false
+  private readonly reprepare: Reprepare
   /** Warnings from preparing (e.g. +347 for a recursive query). */
   readonly warnings: SqlWarning[]
 
@@ -58,6 +60,7 @@ export class PreparedStatement {
     prepareSqlca: SqlCa | undefined,
   ) {
     this.warnings = warningsOf(prepareSqlca)
+    this.reprepare = new Reprepare(session, sectionTarget(session, section), sqlText(session, sql))
     session.openStatements.add(this)
   }
 
@@ -116,6 +119,7 @@ export class PreparedStatement {
   async call(values: readonly unknown[] = [], options: CallOptions = {}): Promise<CallResult> {
     this.checkOpen()
     if (this.isQuery) throw new Db2Error('the statement returns rows: use open() or query()')
+    await this.reprepare.refresh(options)
     const target = sectionTarget(this.session, this.section)
     return runCall(this.session, target, this.parameters, values, options)
   }
@@ -133,7 +137,9 @@ export class PreparedStatement {
     // A CALL's result sets are not asked for; its OUT values are returned.
     if (this.isCall) return this.call(values, { ...options, resultSets: false })
     const target = sectionTarget(this.session, this.section)
+    const prepare = this.reprepare.entries()
     const entries: ChainEntry[] = [
+      ...prepare,
       request(buildExcsqlstt(target, { allowCommit: this.session.transaction.sqlCommitAllowed })),
       ...this.parameterData(values),
     ]
@@ -141,6 +147,7 @@ export class PreparedStatement {
     if (autocommit) entries.push(commitEntry())
     const groups = replyGroups(await this.session.request(entries, options))
     return withCommit(this.session, groups, autocommit, () => {
+      this.reprepare.check(prepare.length > 0, groups)
       const replies = groups[0]!
       const options = { ...this.session.sql.reply, context: 'executing SQL' }
       return executeResult(expectSqlcard(replies, options))
@@ -161,7 +168,8 @@ export class PreparedStatement {
       throw new Db2Error('executeBatch runs statements that return no rows, not queries or CALLs')
     }
     const target = sectionTarget(this.session, this.section)
-    return runBatch(this.session, target, this.parameters, rows, options)
+    const before = () => this.reprepare.refresh(options)
+    return runBatch(this.session, target, this.parameters, rows, { ...options, before })
   }
 
   /**
@@ -197,16 +205,26 @@ export class PreparedStatement {
     // A cursor whose rows were all read may still be open on the server.
     await this.cursor?.close()
     const target = sectionTarget(this.session, this.section)
+    const prepare = this.reprepare.entries()
     const entries = [
+      ...prepare,
       request(buildOpnqry(target, blockOptions(options))),
       ...this.parameterData(values),
     ]
     const autocommit = this.session.autocommit
     if (autocommit) entries.push(commitEntry())
     const groups = replyGroups(await this.session.request(entries, options))
-    const cursor = await openedCursor(this.session, groups, autocommit, () =>
-      Cursor.fromOpenReplies(this.session, target, this.columns, groups[0]!, options, afterClose),
-    )
+    const cursor = await openedCursor(this.session, groups, autocommit, () => {
+      this.reprepare.check(prepare.length > 0, groups)
+      return Cursor.fromOpenReplies(
+        this.session,
+        target,
+        this.columns,
+        groups[0]!,
+        options,
+        afterClose,
+      )
+    })
     this.cursor = cursor
     return cursor
   }

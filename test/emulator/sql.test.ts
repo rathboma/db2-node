@@ -100,6 +100,19 @@ describe('a subsystem with only the large JDBC packages (SYSLHxyy)', () => {
   })
 })
 
+describe('a z/OS subsystem with only the small packages (SYSSHxyy)', () => {
+  const z = useEmulator({ packages: ['NULLID.SYSS*', 'NULLID.SYSSTAT'] })
+
+  it('fails with -805 by default and works with largePackages: false', async () => {
+    const conn = await z.connect()
+    await expect(conn.query('SELECT 1 AS X FROM SYSIBM.SYSDUMMY1')).rejects.toMatchObject({
+      sqlcode: -805,
+    })
+    const small = await z.connect({ largePackages: false })
+    expect((await small.query('SELECT 1 AS X FROM SYSIBM.SYSDUMMY1')).rows).toEqual([{ X: 1 }])
+  })
+})
+
 describe.each([7, 8, 9])('SQLAM level %i', (sqlam) => {
   const z = useEmulator({ sqlam })
 
@@ -113,5 +126,37 @@ describe.each([7, 8, 9])('SQLAM level %i', (sqlam) => {
       ['ID', 'INTEGER', false],
       ['NAME', 'VARCHAR', true],
     ])
+  })
+})
+
+describe('prepared statements across commits (KEEPDYNAMIC NO)', () => {
+  const z = useEmulator()
+
+  it('reuses a prepared statement after autocommit commits', async () => {
+    const conn = await z.connect()
+    await conn.execute('CREATE TABLE P (ID INT)')
+    const insert = await conn.prepare('INSERT INTO P VALUES (?)')
+    await insert.execute([1])
+    await insert.execute([2])
+    await insert.executeBatch([[3], [4], [5]], { rowsPerRequest: 2 })
+    const select = await conn.prepare('SELECT ID FROM P ORDER BY ID')
+    const read = async () => {
+      const rows = []
+      for await (const row of await select.open()) rows.push(row)
+      return rows
+    }
+    expect(await read()).toHaveLength(5)
+    await conn.execute('INSERT INTO P VALUES (6)')
+    expect(await read()).toHaveLength(6)
+  })
+})
+
+describe('stopping the server with a unit of work open', () => {
+  const z = useEmulator()
+
+  it('closes cleanly', async () => {
+    const conn = await z.connect({ autocommit: false })
+    await conn.execute('CREATE TABLE U (ID INT)')
+    await conn.execute('INSERT INTO U VALUES (1)')
   })
 })

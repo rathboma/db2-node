@@ -738,10 +738,16 @@ and the code path for each:
   `CURRENTPACKAGESET=...`). On z/OS the driver uses `SYSLH200`-`SYSLH202`
   (385 sections), which both IBM's JDBC `DB2Binder` and the CLI bind create;
   IBM i uses `SYSSH` (65 sections) like LUW. Without the packages, the
-  first statement fails with SQLCODE -805 (package not found).
+  first statement fails with SQLCODE -805 (package not found); a z/OS site
+  that bound only the small packages sets `largePackages: false`.
+- **Prepared statements on z/OS** are dropped when a unit of work ends (the
+  packages are bound `KEEPDYNAMIC(NO)`), so after a commit or rollback a
+  `PreparedStatement` is prepared again, in the same round trip as the
+  statement it runs (`statement/reprepare.ts`), as IBM's drivers do.
 - **SQLAM level**: older z/OS levels agree to an SQLAM below 10. The
   `SQLDARD` then has the DRDA 4 layout, without the SQLAM 10 fields, and
-  `parseSqldard` reads it by `session.sql.sqlam`.
+  `parseSqldard` reads it by `session.sql.sqlam`. That layout follows
+  Apache Derby's client; no capture from a real SQLAM 7-9 server checks it.
 - **Unicode tables on z/OS** describe single-byte columns as CCSID 367
   (US-ASCII), which the codec registry decodes as Latin-1. The z/OS catalog
   is Unicode, while `SYSIBM.SYSDUMMY1` is EBCDIC.

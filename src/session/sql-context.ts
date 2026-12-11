@@ -27,6 +27,11 @@ export interface SqlContext {
   reply: Omit<ExpectReplyOptions, 'context'>
   /** SQLAM level the server agreed to: it picks the SQLDARD layout. */
   sqlam: number
+  /**
+   * False when the server drops prepared statements as a unit of work ends:
+   * Db2 for z/OS, whose NULLID packages are bound KEEPDYNAMIC(NO).
+   */
+  keepsPrepared: boolean
 }
 
 /** SQLAM level assumed when EXCSATRD names none: the level Db2 LUW 11.5 grants. */
@@ -54,6 +59,7 @@ export function sqlContext(server: ServerProfile): SqlContext {
       sqlcaCodec,
     },
     sqlam: server.managers.get(CP.SQLAM) ?? SQLAM_DEFAULT,
+    keepsPrepared: server.product !== 'ZOS',
     reply: {
       codec: ddmCodec,
       sqlcard: {

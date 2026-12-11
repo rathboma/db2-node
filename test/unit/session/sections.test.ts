@@ -123,6 +123,8 @@ describe('packagesFor', () => {
       collection: 'DSNCOLL',
       packages: ZOS_PACKAGES.packages,
     })
+    expect(packagesFor('ZOS', undefined, false)).toBe(DEFAULT_PACKAGES)
+    expect(packagesFor('LUW', undefined, true)).toBe(ZOS_PACKAGES)
     expect(new SectionPool(ZOS_PACKAGES).capacity).toBe(3 * 385 - 1)
   })
 })
