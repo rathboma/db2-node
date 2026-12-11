@@ -18,9 +18,11 @@ export {
   decodeDate,
   decodeTime,
   decodeTimestamp,
+  decodeTimestampTz,
   encodeDate,
   encodeTime,
   encodeTimestamp,
+  encodeTimestampTz,
   timestampLength,
   timestampScale,
 } from './datetime'

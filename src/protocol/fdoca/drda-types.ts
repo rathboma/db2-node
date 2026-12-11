@@ -12,6 +12,7 @@ export type FieldKind =
   | 'date'
   | 'time'
   | 'timestamp'
+  | 'timestamptz'
   | 'fixed'
   | 'varying'
   | 'lob'
@@ -53,6 +54,9 @@ export const DRDA_TYPES = new Map<number, DrdaType>([
   [0x3c, { name: 'FIXMIXED', kind: 'fixed', charset: 'mbc' }],
   [0x3e, { name: 'VARMIXED', kind: 'varying', charset: 'mbc' }],
   [0x40, { name: 'LONGVARMIXED', kind: 'varying', charset: 'mbc' }],
+  // TIMESTAMP WITH TIME ZONE (Db2 for z/OS). No public DRDA document names its
+  // code; X'B2' is what the z/OS emulator sends, not checked against a real z/OS.
+  [0xb2, { name: 'TIMESTAMP_TZ', kind: 'timestamptz', charset: 'sbc' }],
   [0xba, { name: 'DECFLOAT', kind: 'decfloat', charset: 'binary' }],
   [0xbe, { name: 'BOOLEAN', kind: 'boolean', charset: 'binary' }],
   [0xc0, { name: 'BINARY', kind: 'fixed', charset: 'binary' }],

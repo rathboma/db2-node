@@ -122,6 +122,8 @@ function readColumn(r: SqlFieldReader, mixed: Codec, level10: boolean): ColumnDe
   const sqlType = rawType & ~1
   // Db2 gives a TIMESTAMP's fraction digits only through its length.
   if (sqlType === SqlType.TIMESTAMP) scale = timestampScale(length)
+  // TIMESTAMP WITH TIME ZONE: the timestamp, then `+hh:mm`.
+  if (sqlType === SqlType.TIMESTAMP_WITH_TIME_ZONE) scale = timestampScale(length - 6)
   const column: ColumnDescriptor = {
     name: '',
     unnamed: false,

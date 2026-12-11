@@ -33,6 +33,7 @@ export const SqlType = {
   XML: 988,
   DECFLOAT: 996,
   BOOLEAN: 2436,
+  TIMESTAMP_WITH_TIME_ZONE: 2448,
 } as const
 
 const NAMES = new Map<number, string>(

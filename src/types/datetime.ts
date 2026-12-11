@@ -49,6 +49,34 @@ export function decodeTimestamp(text: string, mode: TypeOptions['dates']): strin
   return `${date} ${time}${fraction}`
 }
 
+/**
+ * TIMESTAMP WITH TIME ZONE `yyyy-mm-dd-hh.mm.ss.ffffff+hh:mm` to
+ * `yyyy-mm-dd hh:mm:ss.ffffff+hh:mm`, or with `date` the `Date` of that
+ * instant (fraction cut to milliseconds).
+ */
+export function decodeTimestampTz(text: string, mode: TypeOptions['dates']): string | Date {
+  const zone = text.slice(-6)
+  const local = decodeTimestamp(text.slice(0, -6), 'string') as string
+  if (mode === 'string') return local + zone
+  const [date, time = '00:00:00.000'] = local.split(' ') as [string, string?]
+  const ms = (time.split('.')[1] ?? '').padEnd(3, '0').slice(0, 3)
+  return new Date(`${date}T${time.slice(0, 8)}.${ms}${zone}`)
+}
+
+/**
+ * TIMESTAMP WITH TIME ZONE parameter: a `Date` (sent in UTC) or a string
+ * with an optional `Z` or `±hh:mm` zone (Db2 accepts its own and ISO forms).
+ */
+export function encodeTimestampTz(value: unknown): string {
+  if (value instanceof Date) {
+    if (Number.isNaN(value.getTime())) throw new RangeError('invalid Date')
+    const iso = value.toISOString()
+    return `${iso.slice(0, 10)}-${iso.slice(11, 23).replace(/:/g, '.')}+00:00`
+  }
+  if (typeof value === 'string') return value.trim()
+  throw new TypeError(`${describe(value)} is not a timestamp with time zone`)
+}
+
 function localDate(date: string, time: string, fraction = ''): Date {
   const [y, mo, d] = date.split('-').map(Number) as [number, number, number]
   const [h, mi, s] = time.split(':').map(Number) as [number, number, number]

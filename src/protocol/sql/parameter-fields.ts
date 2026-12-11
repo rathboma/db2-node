@@ -77,6 +77,9 @@ function describedField(d: ColumnDescriptor, value: unknown): FieldDescriptor | 
       return field(0x22, 8)
     case SqlType.TIMESTAMP:
       return field(0x24, d.length)
+    case SqlType.TIMESTAMP_WITH_TIME_ZONE:
+      // As VARCHAR text, which Db2 casts: the DRDA code for the type is unconfirmed.
+      return { ...field(0x3e, MAX_VARYING), kind: 'timestamptz' }
     case SqlType.BINARY:
     case SqlType.VARBINARY:
     case SqlType.BLOB:
