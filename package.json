@@ -41,6 +41,7 @@
   "packageManager": "pnpm@10.28.0",
   "scripts": {
     "build": "tsup",
+    "prepare": "tsup",
     "typecheck": "tsc --noEmit",
     "lint": "eslint . && prettier --check .",
     "format": "prettier --write . && eslint . --fix",
