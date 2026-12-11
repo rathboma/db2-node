@@ -217,9 +217,15 @@ A `Session` is one authenticated DRDA conversation on one socket.
   default dynamic packages in collection `NULLID` (`SYSSH200`-`SYSSH202`:
   small, cursors held over commit, cursor stability, consistency token
   `SYSLVL01`, 65 sections each). `session.sections` is a `SectionPool` that
-  hands a section to each statement or open cursor and reuses the lowest
-  released one; `inUse` and `capacity` (195) are observable, and running out
-  is a `Db2Error` that says to close statements, not a server failure.
+  hands a section to each prepared statement or open cursor and reuses the
+  lowest released one; `inUse` and `capacity` (194) are observable, and
+  running out is a `Db2Error` that says to close statements, not a server
+  failure. The last section (`SYSSH202` 65) is kept out of the pool for
+  `EXCSQLIMM`, which holds nothing once answered: requests run one at a time,
+  so every queued immediate statement shares it. The consistency token is a
+  DDM byte string, sent as ASCII whatever the DDM CCSID (EBCDIC gets
+  SQL0818N). The database name is upper-cased and limited to 18 bytes, the
+  fixed `PKGNAMCSN` form.
 - **SQL context** (`sql-context.ts`): `session.sql` holds what SQL commands
   need: the database name, the DDM codec (for `PKGNAMCSN`), the codec for
   statement text (the mixed-byte CCSID, UTF-8) and how to read SQLCARDs
