@@ -80,12 +80,19 @@ export class Connection {
    * `rowMode: 'array'`); `columns` describes them. A statement that returns
    * no rows is run too, and `rowCount` says how many rows it changed.
    */
+  query(sql: string, options?: QueryOptions): Promise<QueryResult>
+  query(sql: string, values: readonly unknown[], options?: QueryOptions): Promise<QueryResult>
   query(
     sql: string,
-    values: readonly unknown[] = [],
-    options: QueryOptions = {},
+    second?: readonly unknown[] | QueryOptions,
+    third?: QueryOptions,
   ): Promise<QueryResult> {
-    return query(sessionOf(this), sql, values, options)
+    try {
+      const [values, options] = executeArgs(second, third)
+      return query(sessionOf(this), sql, values, options)
+    } catch (err) {
+      return Promise.reject(err)
+    }
   }
 
   /**

@@ -38,26 +38,35 @@ export class Transaction {
     second?: readonly unknown[] | ExecuteOptions,
     third?: ExecuteOptions,
   ): Promise<ExecuteResult> {
-    const [values, options] = executeArgs(second, third)
-    return this.track(() => execute(this.session, sql, values, options))
+    return this.track(() => {
+      const [values, options] = executeArgs(second, third)
+      return execute(this.session, sql, values, options)
+    })
   }
 
   /** Run an SQL statement in this transaction and read every row. */
+  query(sql: string, options?: QueryOptions): Promise<QueryResult>
+  query(sql: string, values: readonly unknown[], options?: QueryOptions): Promise<QueryResult>
   query(
     sql: string,
-    values: readonly unknown[] = [],
-    options: QueryOptions = {},
+    second?: readonly unknown[] | QueryOptions,
+    third?: QueryOptions,
   ): Promise<QueryResult> {
-    return this.track(() => query(this.session, sql, values, options))
+    return this.track(() => {
+      const [values, options] = executeArgs(second, third)
+      return query(this.session, sql, values, options)
+    })
   }
 
   private track<T>(run: () => Promise<T>): Promise<T> {
+    let running: Promise<T>
     try {
       this.checkUsable()
+      running = run()
     } catch (err) {
       return Promise.reject(err)
     }
-    const running = run().catch((err: unknown) => {
+    running = running.catch((err: unknown) => {
       if (err instanceof Db2SqlError && err.sqlstate.startsWith('40')) this.serverRollback ??= err
       throw err
     })

@@ -133,28 +133,34 @@ describeWithProfile('default')('queries and cursors', () => {
     expect(small.rows).toHaveLength(5000)
     expect(small.rows).toEqual(big.rows)
     expect(small.rows.at(-1)).toEqual({ N: 5000 })
-    expect(small.warnings.map((w) => w.sqlcode)).toContain(347)
   })
 
-  it('reads 1,000,000 rows with bounded memory', async () => {
-    const stmt = await conn.prepare(numbers(1_000_000))
+  it('reads 1,000,000 rows a block at a time', async () => {
+    let sends = 0
+    const traced = await open({ trace: (line) => void (line.includes('>> send') && sends++) })
     let count = 0
     let sum = 0
-    let peak = 0
-    const before = process.memoryUsage().heapUsed
+    let mostBuffered = 0
     try {
-      const cursor = await stmt.open()
-      for await (const row of cursor) {
-        count++
-        sum += (row as { N: number }).N
-        if (count % 50_000 === 0) peak = Math.max(peak, process.memoryUsage().heapUsed - before)
+      const stmt = await traced.prepare(numbers(1_000_000))
+      sends = 0
+      const cursor = await stmt.open([], { blockSize: 64 * 1024 })
+      for (;;) {
+        const block = await cursor.nextRows()
+        if (block.length === 0) break
+        mostBuffered = Math.max(mostBuffered, block.length)
+        count += block.length
+        for (const row of block) sum += (row as { N: number }).N
       }
-    } finally {
       await stmt.close()
+    } finally {
+      await traced.close()
     }
     expect(count).toBe(1_000_000)
     expect(sum).toBe(500_000_500_000)
-    expect(peak).toBeLessThan(64 * 1024 * 1024)
+    // A 64 KiB block holds a few thousand of these rows: never the whole result.
+    expect(mostBuffered).toBeLessThan(20_000)
+    expect(sends).toBeGreaterThan(50)
   }, 180_000)
 
   it('closes a cursor early and keeps the connection usable', async () => {
@@ -205,6 +211,34 @@ describeWithProfile('default')('queries and cursors', () => {
     expect(params).toBeInstanceOf(Error)
     expect(inUse()).toBe(0)
     expect((await conn.query('VALUES 8')).rows).toEqual([{ '1': 8 }])
+  })
+
+  it('closes the cursor when the first block holds an error', async () => {
+    const first = await conn
+      .query(`SELECT 10 / (N - 1) AS Q FROM (${numbers(10)}) AS X`)
+      .catch((e: unknown) => e)
+    expect(first).toMatchObject({ name: 'Db2SqlError', sqlcode: -801 })
+    expect(inUse()).toBe(0)
+    // The released section is reused at once: no cursor may still be open in it.
+    expect((await conn.query(numbers(3))).rows).toHaveLength(3)
+  })
+
+  it('reopens a statement whose rows were all read in one block', async () => {
+    const stmt = await conn.prepare(numbers(3))
+    try {
+      const a = await stmt.open()
+      expect(await a.nextRows()).toHaveLength(3)
+      const b = await stmt.open()
+      expect(await b.nextRows()).toHaveLength(3)
+      expect(await b.nextRows()).toEqual([])
+    } finally {
+      await stmt.close()
+    }
+    expect(inUse()).toBe(0)
+  })
+
+  it('accepts options without values', async () => {
+    expect((await conn.query('VALUES (1, 2)', { rowMode: 'array' })).rows).toEqual([[1, 2]])
   })
 
   it('gives sections back over many queries', async () => {

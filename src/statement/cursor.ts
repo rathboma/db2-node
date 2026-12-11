@@ -1,9 +1,10 @@
-import { Db2Error } from '../errors'
+import { Db2Error, Db2SqlError } from '../errors'
 import { CP } from '../protocol/ddm'
 import type { DdmObject } from '../protocol/ddm'
 import { DssType } from '../protocol/dss'
 import type { ChainEntry } from '../protocol/dss'
 import {
+  UowDisposition,
   buildClsqry,
   buildCntqry,
   parseOpnqryrm,
@@ -22,17 +23,22 @@ import { warningsOf } from './result'
 import type { SqlWarning } from './result'
 import { rowShaper } from './rows'
 import type { ResultRow } from './rows'
-import { commitEntry } from './unit-of-work'
+import { checkEndUnitOfWork, commitEntry } from './unit-of-work'
 
 /** SQLCODE +100: no more rows. */
 const NOT_FOUND = 100
+
+/** Replies after which the cursor is no longer open on the server. */
+const QUERY_ENDS = new Set<number>([CP.ENDQRYRM, CP.ABNUOWRM, CP.QRYNOPRM])
 
 /**
  * An open query: rows are fetched one query block at a time, when the rows
  * already fetched have been read, so memory stays bounded by the block size.
  * Iterate it with `for await`, or call `next()`; leaving a loop early, or
- * `close()`, closes the cursor on the server. The cursor's package section
- * is given back when it closes.
+ * `close()`, closes the cursor on the server. Calls are serialised, so
+ * overlapping `next()` calls get rows in order. The cursor's package
+ * section is given back once the cursor is closed on the server (or the
+ * session is gone).
  */
 export class Cursor implements AsyncIterable<ResultRow> {
   /** Warnings from opening and fetching (positive SQLCODEs). */
@@ -43,11 +49,17 @@ export class Cursor implements AsyncIterable<ResultRow> {
   private rows: Row[] = []
   private index = 0
   private instance = 0n
+  private opened = false
   /** The server has sent its last row. */
   private ended = false
   /** The cursor is open on the server (not closed implicitly or by CLSQRY). */
   private serverOpen = true
+  /** CNTQRY ran under autocommit since the open was committed: commit when closing. */
+  private uncommittedFetch = false
+  /** A row error, thrown once the rows before it have been read. */
+  private pendingError: Db2SqlError | undefined
   private closed = false
+  private queue: Promise<unknown> = Promise.resolve()
 
   private constructor(
     private readonly session: Session,
@@ -61,23 +73,24 @@ export class Cursor implements AsyncIterable<ResultRow> {
   }
 
   /**
-   * A cursor from the replies to OPNQRY. If the open failed, `onClose` runs
-   * and the error is thrown.
+   * A cursor from the replies to OPNQRY. If the open failed, the cursor is
+   * closed on the server if it got opened, `onClose` runs, and the error is
+   * thrown.
    */
-  static fromOpenReplies(
+  static async fromOpenReplies(
     session: Session,
     target: SectionTarget,
     columns: ColumnDescriptor[],
     replies: readonly DdmObject[],
     options: QueryOptions,
     onClose: () => void,
-  ): Cursor {
+  ): Promise<Cursor> {
     const cursor = new Cursor(session, target, columns, options, onClose)
     try {
       cursor.absorb(replies, 'opening the query')
+      if (cursor.rows.length === 0 && cursor.pendingError) throw cursor.pendingError
     } catch (err) {
-      cursor.closed = true
-      onClose()
+      await cursor.close().catch(() => {})
       throw err
     }
     return cursor
@@ -85,15 +98,74 @@ export class Cursor implements AsyncIterable<ResultRow> {
 
   /** True once every row has been read or the cursor was closed. */
   get done(): boolean {
-    return this.closed || (this.ended && this.index >= this.rows.length)
+    const finished = this.ended || this.pendingError !== undefined
+    return this.closed || (finished && this.index >= this.rows.length)
   }
 
   /** The next row, or undefined after the last one (the cursor is then closed). */
-  async next(options: RequestOptions = {}): Promise<ResultRow | undefined> {
+  next(options: RequestOptions = {}): Promise<ResultRow | undefined> {
+    return this.serial(() => this.nextRow(options))
+  }
+
+  /**
+   * The rows already fetched, or the next block's rows; an empty array
+   * after the last row. Lets a caller take rows a block at a time.
+   */
+  nextRows(options: RequestOptions = {}): Promise<ResultRow[]> {
+    return this.serial(async () => {
+      if (this.index >= this.rows.length) {
+        const first = await this.nextRow(options)
+        if (first === undefined) return []
+        return [first, ...this.drain()]
+      }
+      return this.drain()
+    })
+  }
+
+  [Symbol.asyncIterator](): AsyncIterator<ResultRow> {
+    return {
+      next: async (): Promise<IteratorResult<ResultRow>> => {
+        try {
+          const row = await this.next(this.options)
+          return row === undefined ? { done: true, value: undefined } : { done: false, value: row }
+        } catch (err) {
+          await this.close().catch(() => {})
+          throw err
+        }
+      },
+      return: async (): Promise<IteratorResult<ResultRow>> => {
+        await this.close()
+        return { done: true, value: undefined }
+      },
+    }
+  }
+
+  /**
+   * Close the cursor: CLSQRY if it is still open on the server (plus RDBCMM
+   * under autocommit), or just RDBCMM if fetches ran since the last commit.
+   * Safe to call twice. No abort signal is used, so the server cursor is
+   * never left open behind a released section.
+   */
+  close(): Promise<void> {
+    return this.serial(() => this.closeNow())
+  }
+
+  private serial<T>(run: () => Promise<T>): Promise<T> {
+    const result = this.queue.then(run, run)
+    this.queue = result.catch(() => {})
+    return result
+  }
+
+  private async nextRow(options: RequestOptions): Promise<ResultRow | undefined> {
     while (this.index >= this.rows.length) {
       if (this.closed) return undefined
+      if (this.pendingError) {
+        const err = this.pendingError
+        await this.closeNow().catch(() => {})
+        throw err
+      }
       if (this.ended) {
-        await this.close(options)
+        await this.closeNow()
         return undefined
       }
       await this.fetch(options)
@@ -101,45 +173,6 @@ export class Cursor implements AsyncIterable<ResultRow> {
     const row = this.rows[this.index]!
     this.rows[this.index++] = undefined as unknown as Row
     return this.shape(row)
-  }
-
-  /**
-   * The rows already fetched, or the next block's rows; an empty array
-   * after the last row. Lets a caller take rows a block at a time.
-   */
-  async nextRows(options: RequestOptions = {}): Promise<ResultRow[]> {
-    if (this.index >= this.rows.length) {
-      const first = await this.next(options)
-      if (first === undefined) return []
-      return [first, ...this.drain()]
-    }
-    return this.drain()
-  }
-
-  async *[Symbol.asyncIterator](): AsyncIterator<ResultRow> {
-    try {
-      for (;;) {
-        const row = await this.next(this.options)
-        if (row === undefined) return
-        yield row
-      }
-    } finally {
-      await this.close()
-    }
-  }
-
-  /** Close the cursor (CLSQRY if it is still open on the server). Safe to call twice. */
-  async close(options: RequestOptions = {}): Promise<void> {
-    if (this.closed) return
-    this.closed = true
-    this.rows = []
-    try {
-      if (this.serverOpen && this.session.state !== 'failed' && this.session.state !== 'closed') {
-        await this.closeOnServer(options)
-      }
-    } finally {
-      this.onClose()
-    }
   }
 
   private drain(): ResultRow[] {
@@ -152,45 +185,95 @@ export class Cursor implements AsyncIterable<ResultRow> {
   private async fetch(options: RequestOptions) {
     const payload = buildCntqry(this.target, this.instance, this.blocks)
     try {
+      if (this.session.autocommit) this.uncommittedFetch = true
       const [replies] = replyGroups(
         await this.session.request([{ type: DssType.REQUEST, payload }], options),
       )
       this.absorb(replies!, 'fetching rows')
     } catch (err) {
-      await this.close().catch(() => {})
+      await this.closeNow().catch(() => {})
       throw err
     }
   }
 
-  private async closeOnServer(options: RequestOptions) {
+  private async closeNow(): Promise<void> {
+    if (this.closed) return
+    this.closed = true
+    this.rows = []
+    this.index = 0
+    const alive = this.session.state !== 'failed' && this.session.state !== 'closed'
+    try {
+      if (alive && this.opened && this.serverOpen) await this.closeOnServer()
+      else if (alive && this.uncommittedFetch && this.session.autocommit) await this.commit()
+    } finally {
+      this.onClose()
+    }
+  }
+
+  private async closeOnServer() {
+    const autocommit = this.session.autocommit
     const entries: ChainEntry[] = [
       { type: DssType.REQUEST, payload: buildClsqry(this.target, this.instance) },
     ]
-    if (this.session.autocommit) entries.push(commitEntry())
-    const groups = replyGroups(await this.session.request(entries, options))
+    if (autocommit) entries.push(commitEntry())
+    const groups = replyGroups(await this.session.request(entries))
     this.serverOpen = false
     const replies = groups[0]!
-    // QRYNOPRM: the server had closed it already (e.g. a commit without hold).
-    if (replies.some((o) => o.codePoint === CP.QRYNOPRM)) return
-    const failure = replyFailure(replies, this.replyOptions('closing the query'))
+    let failure: unknown
+    // QRYNOPRM: the server had closed it already.
+    if (!replies.some((o) => o.codePoint === CP.QRYNOPRM)) {
+      try {
+        this.checkReplies(replies, 'closing the query')
+      } catch (err) {
+        failure = err
+      }
+    }
+    if (autocommit) {
+      try {
+        checkEndUnitOfWork(this.session, groups[1]!, 'committing', UowDisposition.COMMITTED)
+      } catch (err) {
+        failure ??= err
+      }
+    }
+    if (failure !== undefined) throw failure
+  }
+
+  private async commit() {
+    const [replies] = replyGroups(await this.session.request([commitEntry()]))
+    checkEndUnitOfWork(this.session, replies!, 'committing', UowDisposition.COMMITTED)
+  }
+
+  /** Throw a failing reply message or a negative SQLCARD. */
+  private checkReplies(replies: readonly DdmObject[], context: string) {
+    const failure = replyFailure(replies, { ...this.session.sql.reply, context })
     if (failure) throw failure
+    for (const o of replies) {
+      if (o.codePoint !== CP.SQLCARD) continue
+      const sqlca = parseSqlcard(o.data, this.session.sql.reply.sqlcard)
+      if (sqlca && sqlca.sqlcode < 0) throw sqlError(sqlca)
+    }
   }
 
   /** Take in the replies to OPNQRY or CNTQRY: descriptor, rows, LOBs, end of data. */
   private absorb(replies: readonly DdmObject[], context: string) {
-    const ended = replies.some((o) => QUERY_ENDS.has(o.codePoint))
-    if (ended) {
+    if (replies.some((o) => o.codePoint === CP.OPNQRYRM)) this.opened = true
+    if (replies.some((o) => QUERY_ENDS.has(o.codePoint))) {
       this.ended = true
       this.serverOpen = false
     }
-    const failure = replyFailure(replies, this.replyOptions(context))
-    if (failure) throw failure
+    const failure = replyFailure(replies, { ...this.session.sql.reply, context })
+    // A fetch that fails ends the query with ENDQRYRM (SVRCOD 8) and its SQLCA,
+    // after the rows that were fine: those are read first.
+    const endedWithError = failure instanceof Db2SqlError && failure.reply === 'ENDQRYRM'
+    if (failure && !endedWithError) throw failure
+    if (endedWithError) this.pendingError ??= failure
     this.rows = []
     this.index = 0
     const descriptor = replies.filter((o) => o.codePoint === CP.QRYDSC).map((o) => o.data)
     if (descriptor.length > 0) this.decoder = this.makeDecoder(descriptor)
     let afterEnd = false
     for (const obj of replies) {
+      if (this.pendingError && !endedWithError) break
       switch (obj.codePoint) {
         case CP.OPNQRYRM:
           this.instance = parseOpnqryrm(obj).instance
@@ -211,23 +294,24 @@ export class Cursor implements AsyncIterable<ResultRow> {
     }
     if (this.decoder) {
       this.rows = this.decoder.takeRows()
-      if (this.ended) this.decoder.finish()
+      if (this.ended && !this.pendingError) this.decoder.finish()
     } else if (!this.ended) {
       throw new Db2Error(`${context}: the server sent no query descriptor (QRYDSC)`)
     }
   }
 
+  /** A row SQLCA: an error is kept until the rows before it are read. */
   private rowSqlca(sqlca: SqlCa) {
-    if (sqlca.sqlcode < 0) throw sqlError(sqlca)
-    if (sqlca.sqlcode === NOT_FOUND) this.ended = true
+    if (sqlca.sqlcode < 0) this.pendingError ??= sqlError(sqlca)
+    else if (sqlca.sqlcode === NOT_FOUND) this.ended = true
     else this.warnings.push(...warningsOf(sqlca))
   }
 
   /** The SQLCARD after OPNQRYRM (warnings) or after ENDQRYRM (+100 or a fetch error). */
   private statementSqlca(sqlca: SqlCa | undefined, afterEnd: boolean) {
     if (!sqlca) return
-    if (sqlca.sqlcode < 0) throw sqlError(sqlca)
-    if (!afterEnd || sqlca.sqlcode !== NOT_FOUND) this.warnings.push(...warningsOf(sqlca))
+    if (sqlca.sqlcode < 0) this.pendingError ??= sqlError(sqlca)
+    else if (!afterEnd || sqlca.sqlcode !== NOT_FOUND) this.warnings.push(...warningsOf(sqlca))
   }
 
   private makeDecoder(parts: Uint8Array[]): RowDecoder {
@@ -244,11 +328,4 @@ export class Cursor implements AsyncIterable<ResultRow> {
     if (!this.decoder) throw new Db2Error('the server sent rows before their descriptor (QRYDSC)')
     return this.decoder
   }
-
-  private replyOptions(context: string) {
-    return { ...this.session.sql.reply, context }
-  }
 }
-
-/** Replies after which the cursor is no longer open on the server. */
-const QUERY_ENDS = new Set<number>([CP.ENDQRYRM, CP.ABNUOWRM, CP.QRYNOPRM])

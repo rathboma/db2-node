@@ -1,4 +1,5 @@
 import { Db2Error } from '../errors'
+import { CP } from '../protocol/ddm'
 import type { DdmObject } from '../protocol/ddm'
 import { DssType } from '../protocol/dss'
 import type { ChainEntry } from '../protocol/dss'
@@ -104,6 +105,7 @@ export class PreparedStatement {
     options: RequestOptions = {},
   ): Promise<ExecuteResult> {
     this.checkOpen()
+    if (this.isQuery) throw new Db2Error('the statement returns rows: use open() or query()')
     const target = sectionTarget(this.session, this.section)
     const entries: ChainEntry[] = [
       request(buildExcsqlstt(target, { allowCommit: this.session.transaction.sqlCommitAllowed })),
@@ -112,11 +114,17 @@ export class PreparedStatement {
     const autocommit = this.session.autocommit
     if (autocommit) entries.push(commitEntry())
     const groups = replyGroups(await this.session.request(entries, options))
-    return withCommit(this.session, groups, autocommit, () =>
-      executeResult(
-        expectSqlcard(groups[0]!, { ...this.session.sql.reply, context: 'executing SQL' }),
-      ),
-    )
+    return withCommit(this.session, groups, autocommit, () => {
+      const replies = groups[0]!
+      const options = { ...this.session.sql.reply, context: 'executing SQL' }
+      const result = executeResult(expectSqlcard(replies, options))
+      // Result sets of a CALL come with procedures (#60); until then refuse
+      // them rather than leave their cursors open.
+      if (replies.some((o) => o.codePoint === CP.RSLSETRM || o.codePoint === CP.OPNQRYRM)) {
+        throw new Db2Error('the statement returned result sets, which are not supported yet')
+      }
+      return result
+    })
   }
 
   /**
@@ -133,6 +141,8 @@ export class PreparedStatement {
     if (this.cursor && !this.cursor.done) {
       throw new Db2Error('close the open cursor of this statement before opening another')
     }
+    // A cursor whose rows were all read may still be open on the server.
+    await this.cursor?.close()
     const target = sectionTarget(this.session, this.section)
     const entries = [
       request(buildOpnqry(target, blockOptions(options))),
@@ -148,11 +158,11 @@ export class PreparedStatement {
   }
 
   /** Close any open cursor and give the section back. Safe to call twice. */
-  async close(options: RequestOptions = {}): Promise<void> {
+  async close(): Promise<void> {
     if (this.closed) return
     this.closed = true
     try {
-      await this.cursor?.close(options)
+      await this.cursor?.close()
     } finally {
       this.session.sections.release(this.section)
     }
@@ -195,9 +205,9 @@ export async function openedCursor(
   session: Session,
   groups: readonly (readonly DdmObject[])[],
   autocommit: boolean,
-  open: () => Cursor,
+  open: () => Promise<Cursor>,
 ): Promise<Cursor> {
-  const cursor = open()
+  const cursor = await open()
   if (autocommit) {
     try {
       checkEndUnitOfWork(session, groups.at(-1)!, 'committing', UowDisposition.COMMITTED)

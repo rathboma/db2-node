@@ -54,7 +54,7 @@ export async function openCursor(
   try {
     if (!stmt.isQuery) {
       const result = await stmt.execute(values, options)
-      await stmt.close(options)
+      await stmt.close()
       return { cursor: undefined, result, warnings: stmt.warnings }
     }
     // The statement (and its section) goes when the cursor closes.

@@ -54,10 +54,17 @@ describe('Cursor', () => {
     ])
     const t = target(session)
     let released = 0
-    const cursor = Cursor.fromOpenReplies(session, t, columns, recordedOpenReply(), {}, () => {
-      released++
-      session.sections.release(t.section)
-    })
+    const cursor = await Cursor.fromOpenReplies(
+      session,
+      t,
+      columns,
+      recordedOpenReply(),
+      {},
+      () => {
+        released++
+        session.sections.release(t.section)
+      },
+    )
     const rows = []
     for await (const row of cursor) rows.push(row)
     expect(rows).toHaveLength(3)
@@ -81,7 +88,7 @@ describe('Cursor', () => {
       },
     ])
     const t = target(session)
-    const cursor = Cursor.fromOpenReplies(
+    const cursor = await Cursor.fromOpenReplies(
       session,
       t,
       columns,
@@ -105,9 +112,9 @@ describe('Cursor', () => {
       ]),
     )
     let released = false
-    expect(() =>
+    await expect(
       Cursor.fromOpenReplies(session, t, columns, replies, {}, () => (released = true)),
-    ).toThrow(expect.objectContaining({ name: 'Db2SqlError', sqlcode: -204, reply: 'OPNQFLRM' }))
+    ).rejects.toMatchObject({ name: 'Db2SqlError', sqlcode: -204, reply: 'OPNQFLRM' })
     expect(released).toBe(true)
   })
 
@@ -116,9 +123,62 @@ describe('Cursor', () => {
     const replies = readDdmObjects(
       Buffer.concat([ddm(CP.OPNQRYRM, ddm(CP.SVRCOD, Buffer.from([0, 0])))]),
     )
-    expect(() =>
+    await expect(
       Cursor.fromOpenReplies(session, target(session), columns, replies, {}, () => {}),
-    ).toThrow(/QRYDSC/)
+    ).rejects.toThrow(/QRYDSC/)
+  })
+})
+
+/** The recorded reply with its end-of-data row SQLCA (+100) turned into -801. */
+function withRowError() {
+  return recordedOpenReply().map((o) => {
+    if (o.codePoint !== CP.QRYDTA) return o
+    const data = Buffer.from(o.data)
+    const at = data.indexOf(Buffer.from('006400000030323030305351', 'hex'))
+    data.writeInt32LE(-801, at + 1)
+    data.write('22012', at + 5, 'latin1')
+    return { ...o, data }
+  })
+}
+
+describe('Cursor errors and commits', () => {
+  it('returns the rows before a row error, then throws it and closes', async () => {
+    const { session } = await connected([
+      {
+        commands: [CP.CLSQRY],
+        replies: [dss(nullSqlcard(), { type: 3, correlationId: FIRST_ID })],
+      },
+    ])
+    const t = target(session)
+    const cursor = await Cursor.fromOpenReplies(session, t, columns, withRowError(), {}, () =>
+      session.sections.release(t.section),
+    )
+    const rows: unknown[] = []
+    const err = await (async () => {
+      for await (const row of cursor) rows.push(row)
+    })().catch((e: unknown) => e)
+    expect(rows).toHaveLength(3)
+    expect(err).toMatchObject({ name: 'Db2SqlError', sqlcode: -801 })
+    expect(session.sections.inUse).toBe(0)
+  })
+
+  it('serialises overlapping reads', async () => {
+    const { session } = await connected([
+      {
+        commands: [CP.CLSQRY],
+        replies: [dss(nullSqlcard(), { type: 3, correlationId: FIRST_ID })],
+      },
+    ])
+    const cursor = await Cursor.fromOpenReplies(
+      session,
+      target(session),
+      columns,
+      recordedOpenReply(),
+      {},
+      () => {},
+    )
+    const got = await Promise.all([cursor.next(), cursor.next(), cursor.next(), cursor.next()])
+    expect(got.map((r) => (r as { ID: number } | undefined)?.ID)).toEqual([1, 2, 3, undefined])
   })
 })
 
