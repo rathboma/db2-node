@@ -35,7 +35,7 @@ export function buildServerProfile(
   attrs: ServerAttributes,
   accrdb: AccrdbReply,
   ddmCcsid: number,
-  database = '',
+  database: string,
 ): ServerProfile {
   return {
     database,

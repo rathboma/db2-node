@@ -8,8 +8,10 @@ export interface SqlContext {
   rdbnam: string
   /** Codec for DDM character parameters (PKGNAMCSN, ...). */
   ddmCodec: Codec
-  /** Codec for SQL statement text: the mixed-byte CCSID. */
+  /** Codec for SQL statement text: the mixed-byte CCSID, else the single-byte one. */
   sqlCodec: Codec
+  /** True when statement text goes in the mixed-byte part of SQLSTT. */
+  sqlMixed: boolean
   /** For reading replies; `context` is filled in per command. */
   reply: Omit<ExpectReplyOptions, 'context'>
 }
@@ -24,11 +26,13 @@ export function sqlContext(server: ServerProfile): SqlContext {
     rdbnam: server.database,
     ddmCodec,
     sqlCodec: getCodec(ccsids.mbc || ccsids.sbc || FALLBACK_CCSID),
+    sqlMixed: Boolean(ccsids.mbc) || !ccsids.sbc,
     reply: {
       codec: ddmCodec,
       sqlcard: {
         littleEndian: server.littleEndian,
         codec: getCodec(ccsids.sbc || FALLBACK_CCSID),
+        mixedCodec: getCodec(ccsids.mbc || ccsids.sbc || FALLBACK_CCSID),
       },
     },
   }

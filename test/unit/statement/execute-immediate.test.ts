@@ -4,6 +4,7 @@ import { CP, readDdmObjects } from '../../../src/protocol/ddm'
 import { decodeDssFrames } from '../../../src/protocol/dss'
 import { Session, normalizeOptions } from '../../../src/session'
 import { commit, executeImmediate, rollback } from '../../../src/statement'
+import { ddm, dss } from '../../helpers/ddm-build'
 import { loadRoundTrips, scriptedServer } from '../../helpers/scripted-server'
 import type { RoundTrip } from '../../helpers/scripted-server'
 import { endChain, enduowReplies, excsqlimmReplies, sqlcard } from '../../helpers/sql-replies'
@@ -52,11 +53,12 @@ describe('executeImmediate', () => {
     expect(Buffer.from(sqlstt).toString('hex')).toBe(
       '000000001e' + Buffer.from("INSERT INTO T VALUES (1, 'é')").toString('hex') + 'ff',
     )
-    // PKGNAMCSN: RDBNAM, collection, package (EBCDIC 500), token, section 1.
+    // PKGNAMCSN: RDBNAM, collection, package (EBCDIC 500), ASCII token, section.
     const pkg = readDdmObjects(sent[0]!.objects[0]!.data)[0]!
     expect(pkg.codePoint).toBe(CP.PKGNAMCSN)
     expect(pkg.data).toHaveLength(64)
-    expect(Buffer.from(pkg.data.subarray(62)).readUInt16BE()).toBe(1)
+    expect(Buffer.from(pkg.data.subarray(54, 62)).toString('latin1')).toBe('SYSLVL01')
+    expect(Buffer.from(pkg.data.subarray(62)).readUInt16BE()).toBe(65)
     expect(session.sections.inUse).toBe(0)
   })
 
@@ -97,6 +99,52 @@ describe('executeImmediate', () => {
     })
     expect(session.sections.inUse).toBe(0)
     expect(session.state).toBe('ready')
+  })
+
+  it('keeps the statement error when the server skips the commit after it', async () => {
+    const sqlerrrm = ddm(CP.SQLERRRM, ddm(CP.SVRCOD, Buffer.from([0, 8])))
+    const { session } = await connected([
+      {
+        commands: [CP.EXCSQLIMM, CP.RDBCMM],
+        replies: [
+          dss(sqlerrrm, { type: 2, correlationId: FIRST_ID, chained: true, sameCorrelator: true }),
+          dss(sqlcard(-911, '40001', 0, ['2']), { type: 3, correlationId: FIRST_ID }),
+        ],
+      },
+    ])
+    const err = await executeImmediate(session, 'UPDATE T SET A = 1').catch((e) => e)
+    expect(err).toMatchObject({ name: 'Db2SqlError', code: 'ROLLED_BACK', reply: 'SQLERRRM' })
+    expect(session.state).toBe('ready')
+  })
+
+  it('runs more queued statements than there are sections', async () => {
+    const trips = Array.from({ length: 200 }, (_, i) => ({
+      commands: [CP.EXCSQLIMM, CP.RDBCMM],
+      replies: [
+        ...excsqlimmReplies(FIRST_ID + 2 * i, sqlcard(0, '00000', 1)),
+        ...enduowReplies(FIRST_ID + 2 * i + 1),
+      ],
+    }))
+    const { session } = await connected(trips)
+    const results = await Promise.all(trips.map(() => executeImmediate(session, 'DELETE FROM T')))
+    expect(results.every((r) => r.rowCount === 1)).toBe(true)
+  })
+
+  it('fails the session when aborted after sending', async () => {
+    const { session } = await connected([{ commands: [CP.EXCSQLIMM, CP.RDBCMM], replies: [] }])
+    const controller = new AbortController()
+    const pending = executeImmediate(session, 'DELETE FROM T', { signal: controller.signal })
+    await new Promise((r) => setImmediate(r))
+    controller.abort(new Error('stop'))
+    await expect(pending).rejects.toThrow('stop')
+    expect(session.state).toBe('failed')
+  })
+
+  it('reports a commit the server rolled back', async () => {
+    const { session } = await connected([
+      { commands: [CP.RDBCMM], replies: enduowReplies(FIRST_ID, 2) },
+    ])
+    await expect(commit(session)).rejects.toThrow(/rolled back/)
   })
 
   it('commits and rolls back on request', async () => {

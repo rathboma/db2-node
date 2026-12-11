@@ -10,6 +10,8 @@ export interface ExcsqlimmRequest {
   sql: string
   /** RDBCMTOK: let the statement itself be COMMIT or ROLLBACK. Default true. */
   allowCommit?: boolean
+  /** Put the text in SQLSTT's single-byte part (no mixed-byte CCSID). Default false. */
+  singleByteText?: boolean
 }
 
 /** The command and its SQLSTT data: send the second in an OBJDSS with the same correlator. */
@@ -37,6 +39,8 @@ export function buildExcsqlimm(
   writePkgnamcsn(w, req.rdbnam, req.section, ddmCodec)
   w.paramU8(CP.RDBCMTOK, req.allowCommit === false ? DDM_FALSE : DDM_TRUE)
   const command = w.end().finish()
-  const sqlstt = new DdmWriter().param(CP.SQLSTT, encodeSqlstt(req.sql, sqlCodec)).finish()
+  const sqlstt = new DdmWriter()
+    .param(CP.SQLSTT, encodeSqlstt(req.sql, sqlCodec, !req.singleByteText))
+    .finish()
   return { command, data: [sqlstt] }
 }

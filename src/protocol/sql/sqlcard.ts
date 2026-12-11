@@ -39,6 +39,8 @@ export interface SqlcardOptions {
   littleEndian: boolean
   /** Codec for the character fields (the single-byte CCSID from TYPDEFOVR). */
   codec: Codec
+  /** Codec for mixed-byte fields (SQLERRMSG_m); defaults to `codec`. */
+  mixedCodec?: Codec
 }
 
 /** Db2 separates SQLERRMC message tokens with X'FF'. */
@@ -84,21 +86,24 @@ export function readSqlcaGroup(
     rdbName: '',
     tokens: [],
   }
-  if (r.u8() !== NULL_GROUP) readSqlcaxgrp(r, ca, options.codec)
+  if (r.u8() !== NULL_GROUP) readSqlcaxgrp(r, ca, options)
   const diagnostics = readSqldiaggrp(r)
   if (diagnostics) ca.diagnostics = diagnostics
   return { sqlca: ca, end: r.pos }
 }
 
 /** DRDA SQLCAXGRP (SQLAM 7 and later): SQLERRD, SQLWARN, RDB name, tokens. */
-function readSqlcaxgrp(r: SqlFieldReader, ca: SqlCa, codec: Codec) {
+function readSqlcaxgrp(r: SqlFieldReader, ca: SqlCa, options: SqlcardOptions) {
   for (let i = 0; i < 6; i++) ca.sqlerrd.push(r.i32())
   ca.sqlwarn = r.chars(11)
   ca.rdbName = r.varchars().trimEnd()
   // SQLERRMSG_m (mixed) and SQLERRMSG_s (single byte): one of them holds the tokens.
   const mixed = r.varbytes()
   const single = r.varbytes()
-  ca.tokens = splitTokens(mixed.length > 0 ? mixed : single, codec)
+  ca.tokens =
+    mixed.length > 0
+      ? splitTokens(mixed, options.mixedCodec ?? options.codec)
+      : splitTokens(single, options.codec)
 }
 
 /**

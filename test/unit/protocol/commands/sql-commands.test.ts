@@ -40,12 +40,46 @@ describe('SQL commands', () => {
     const params = readDdmObjects(cmd!.data)
     expect(params.map((p) => p.codePoint)).toEqual([CP.PKGNAMCSN, CP.RDBCMTOK])
     const pkg = Buffer.from(params[0]!.data)
-    expect(ebcdic.decode(pkg, 0, 62)).toBe(
-      'TESTDB            NULLID            SYSSH200          SYSLVL01',
-    )
+    expect(ebcdic.decode(pkg, 0, 54)).toBe('TESTDB            NULLID            SYSSH200          ')
+    // PKGCNSTKN is a byte string: ASCII, not converted to the DDM CCSID.
+    expect(pkg.subarray(54, 62).toString('hex')).toBe('5359534c564c3031')
     expect(pkg.readUInt16BE(62)).toBe(3)
     expect([...params[1]!.data]).toEqual([0xf1])
     expect(readDdmObjects(data[0]!)[0]!.codePoint).toBe(CP.SQLSTT)
+  })
+
+  it('put statement text in the single-byte part of SQLSTT when asked', () => {
+    const { data } = buildExcsqlimm(
+      { rdbnam: 'TESTDB', section, sql: 'X', singleByteText: true },
+      ebcdic,
+      utf8,
+    )
+    expect(Buffer.from(readDdmObjects(data[0]!)[0]!.data).toString('hex')).toBe('ff000000000158')
+  })
+
+  it('match the EXCSQLIMM an IBM client sends, apart from the package', () => {
+    // From recorded/execute-immediate.hex, with CLP's package and the UTF-8 DDM CCSID it switched to.
+    const clp = {
+      collection: 'NULLID',
+      packageId: 'SQLC2P31',
+      consistencyToken: 'AAAAAGFk',
+      section: 0xcb,
+    }
+    const { command, data } = buildExcsqlimm(
+      { rdbnam: 'TESTDB', section: clp, sql: 'DROP TABLE DB2NODE.RECORDER_TMP' },
+      utf8,
+      utf8,
+    )
+    expect(command.toString('hex')).toBe(
+      '004d200a00442113' +
+        Buffer.from('TESTDB            NULLID            SQLC2P31          AAAAAGFk').toString(
+          'hex',
+        ) +
+        '00cb000521 05f1'.replace(/ /g, ''),
+    )
+    expect(data[0]!.toString('hex')).toBe(
+      '00292414000000001f' + Buffer.from('DROP TABLE DB2NODE.RECORDER_TMP').toString('hex') + 'ff',
+    )
   })
 
   it('refuse names that do not fit PKGNAMCSN', () => {
@@ -54,6 +88,9 @@ describe('SQL commands', () => {
     expect(() => writePkgnamcsn(w, 'TESTDB', { ...section, section: 0 }, ebcdic)).toThrow(
       RangeError,
     )
+    expect(() =>
+      writePkgnamcsn(w, 'TESTDB', { ...section, consistencyToken: 'SHORT' }, ebcdic),
+    ).toThrow(/consistency token/)
   })
 
   it('return the SQLCA, or undefined when it is null', () => {

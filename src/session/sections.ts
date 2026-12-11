@@ -33,15 +33,25 @@ export const DEFAULT_PACKAGES: PackageSet = {
  * statements must never share one; a released section is reused, lowest
  * first. The pool is bounded by the packages bound on the server: when every
  * section is in use, `acquire()` throws instead of failing on the server.
+ *
+ * The last section is kept out of the pool for statements that hold nothing
+ * on the server once answered (EXCSQLIMM): requests run one at a time, so
+ * they can all share it, however many are queued.
  */
 export class SectionPool {
   private readonly free: number[] = []
   private readonly used = new Set<number>()
   private next = 0
+  /** Sections the pool hands out: every section but `immediate`. */
   readonly capacity: number
+  /** The section for EXCSQLIMM, shared by every immediate statement. */
+  readonly immediate: PackageSection
 
   constructor(private readonly set: PackageSet = DEFAULT_PACKAGES) {
-    this.capacity = set.packages.length * set.sectionsPerPackage
+    const total = set.packages.length * set.sectionsPerPackage
+    if (total < 2) throw new RangeError('a section pool needs at least two sections')
+    this.capacity = total - 1
+    this.immediate = this.sectionAt(total - 1)
   }
 
   /** Sections currently held by statements. */
@@ -95,6 +105,7 @@ export class SectionPool {
     const pkg = this.set.packages.indexOf(section.packageId)
     if (pkg < 0 || section.collection !== this.set.collection) return undefined
     if (section.section < 1 || section.section > this.set.sectionsPerPackage) return undefined
-    return pkg * this.set.sectionsPerPackage + section.section - 1
+    const index = pkg * this.set.sectionsPerPackage + section.section - 1
+    return index < this.capacity ? index : undefined
   }
 }
