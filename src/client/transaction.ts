@@ -1,8 +1,9 @@
 import { Db2Error, Db2SqlError } from '../errors'
 import type { IsolationLevel, Session } from '../session'
-import { commit, executeImmediate, rollback } from '../statement'
-import type { ExecuteResult } from '../statement'
+import { commit, execute, query, rollback } from '../statement'
+import type { ExecuteResult, QueryOptions, QueryResult } from '../statement'
 import type { ExecuteOptions } from './connection'
+import { executeArgs } from './arguments'
 
 export interface TransactionOptions {
   /** Isolation for this transaction only; the connection's level is restored afterwards. */
@@ -30,13 +31,33 @@ export class Transaction {
   ) {}
 
   /** Run an SQL statement that returns no rows, in this transaction. */
-  execute(sql: string, options: ExecuteOptions = {}): Promise<ExecuteResult> {
+  execute(sql: string, options?: ExecuteOptions): Promise<ExecuteResult>
+  execute(sql: string, values: readonly unknown[], options?: ExecuteOptions): Promise<ExecuteResult>
+  execute(
+    sql: string,
+    second?: readonly unknown[] | ExecuteOptions,
+    third?: ExecuteOptions,
+  ): Promise<ExecuteResult> {
+    const [values, options] = executeArgs(second, third)
+    return this.track(() => execute(this.session, sql, values, options))
+  }
+
+  /** Run an SQL statement in this transaction and read every row. */
+  query(
+    sql: string,
+    values: readonly unknown[] = [],
+    options: QueryOptions = {},
+  ): Promise<QueryResult> {
+    return this.track(() => query(this.session, sql, values, options))
+  }
+
+  private track<T>(run: () => Promise<T>): Promise<T> {
     try {
       this.checkUsable()
     } catch (err) {
       return Promise.reject(err)
     }
-    const running = executeImmediate(this.session, sql, options).catch((err: unknown) => {
+    const running = run().catch((err: unknown) => {
       if (err instanceof Db2SqlError && err.sqlstate.startsWith('40')) this.serverRollback ??= err
       throw err
     })

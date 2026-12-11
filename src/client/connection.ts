@@ -2,8 +2,16 @@ import { readFile } from 'node:fs/promises'
 import { Db2ConnectionError, Db2Error } from '../errors'
 import { checkIsolation, openSession, parseConnectionString } from '../session'
 import type { ClientInfo, ConnectOptions, IsolationLevel, ServerProfile, Session } from '../session'
-import { commit, executeImmediate, rollback, setSpecialRegisters } from '../statement'
-import type { ExecuteResult } from '../statement'
+import {
+  PreparedStatement,
+  commit,
+  execute,
+  query,
+  rollback,
+  setSpecialRegisters,
+} from '../statement'
+import type { ExecuteResult, QueryOptions, QueryResult } from '../statement'
+import { executeArgs } from './arguments'
 import { runTransaction } from './transaction'
 import type { Transaction, TransactionOptions } from './transaction'
 
@@ -47,11 +55,45 @@ export class Connection {
 
   /**
    * Run an SQL statement that returns no rows (DDL, INSERT, UPDATE, DELETE,
-   * SET, ...) and commit it. Resolves with the number of rows changed and
-   * any warnings; rejects with Db2SqlError if the statement fails.
+   * SET, ...) and commit it. `values` fill `?` parameter markers. Resolves
+   * with the number of rows changed and any warnings; rejects with
+   * Db2SqlError if the statement fails.
    */
-  execute(sql: string, options: ExecuteOptions = {}): Promise<ExecuteResult> {
-    return executeImmediate(sessionOf(this), sql, options)
+  execute(sql: string, options?: ExecuteOptions): Promise<ExecuteResult>
+  execute(sql: string, values: readonly unknown[], options?: ExecuteOptions): Promise<ExecuteResult>
+  execute(
+    sql: string,
+    second?: readonly unknown[] | ExecuteOptions,
+    third?: ExecuteOptions,
+  ): Promise<ExecuteResult> {
+    try {
+      const [values, options] = executeArgs(second, third)
+      return execute(sessionOf(this), sql, values, options)
+    } catch (err) {
+      return Promise.reject(err)
+    }
+  }
+
+  /**
+   * Run an SQL statement and read every row. `values` fill `?` parameter
+   * markers. Rows are objects keyed by column name (or arrays with
+   * `rowMode: 'array'`); `columns` describes them. A statement that returns
+   * no rows is run too, and `rowCount` says how many rows it changed.
+   */
+  query(
+    sql: string,
+    values: readonly unknown[] = [],
+    options: QueryOptions = {},
+  ): Promise<QueryResult> {
+    return query(sessionOf(this), sql, values, options)
+  }
+
+  /**
+   * Prepare a statement to run many times with different values. It holds
+   * a package section on the server until `close()`.
+   */
+  prepare(sql: string, options: ExecuteOptions = {}): Promise<PreparedStatement> {
+    return PreparedStatement.prepare(sessionOf(this), sql, options)
   }
 
   /**

@@ -3,7 +3,17 @@ export { VERSION } from './version'
 export type { TraceOption, TraceSink } from './trace'
 export { Connection, Transaction, connect } from './client'
 export type { ExecuteOptions, TransactionOptions } from './client'
-export type { ExecuteResult, SqlWarning } from './statement'
+export type {
+  Cursor,
+  ExecuteResult,
+  PreparedStatement,
+  QueryOptions,
+  QueryResult,
+  ResultRow,
+  RowMode,
+  SqlWarning,
+} from './statement'
+export type { ColumnDescriptor } from './protocol/sql'
 export { parseConnectionString } from './session'
 export type {
   ClientInfo,

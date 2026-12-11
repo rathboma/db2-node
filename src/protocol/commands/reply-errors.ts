@@ -33,7 +33,7 @@ const DESCRIPTIONS: Record<number, string> = {
 }
 
 /** Reply messages whose SQLCA says what failed: reported as Db2SqlError. */
-const SQL_REPLIES = new Set<number>([CP.SQLERRRM, CP.ABNUOWRM, CP.CMMRQSRM])
+const SQL_REPLIES = new Set<number>([CP.SQLERRRM, CP.ABNUOWRM, CP.CMMRQSRM, CP.OPNQFLRM])
 
 /**
  * The error for a reply message that reports a failure, with the SQLCA that
@@ -46,7 +46,7 @@ export function replyError(reply: ReplyMessage, context: string, sqlca?: SqlCa):
   }
   // SQLERRRM is how the server says an SQL statement failed: the SQLCA has the
   // details. ABNUOWRM (the server rolled back, e.g. -911) and CMMRQSRM (a
-  // COMMIT statement refused, -426/-427) carry one too.
+  // COMMIT statement refused, -426/-427) and OPNQFLRM (cursor not opened) carry one too.
   if (SQL_REPLIES.has(reply.codePoint) && sqlca && sqlca.sqlcode < 0) {
     return sqlError(sqlca, reply)
   }
