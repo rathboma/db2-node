@@ -39,17 +39,18 @@ const conn = await connect(
 
 Useful options (see `ConnectOptions` for all of them):
 
-| Option                                       | Default          |                                                                                                     |
-| -------------------------------------------- | ---------------- | --------------------------------------------------------------------------------------------------- |
-| `ssl`                                        | `false`          | `true`, or Node TLS options (`ca`, `servername`, ...). String key `SECURITY=SSL`.                   |
-| `securityMechanism`                          | `'auto'`         | `'USRIDPWD'` (clear text, use with TLS) or `'EUSRIDPWD'` (encrypted). `auto` encrypts on plain TCP. |
-| `connectTimeout`                             | `30000`          | ms for the TCP/TLS connect, and again for the handshake.                                            |
-| `signal`                                     |                  | An `AbortSignal` that cancels the connect.                                                          |
-| `autocommit`                                 | `true`           | Commit after every statement.                                                                       |
-| `isolation`                                  | `'CS'`           | `'UR'`, `'CS'`, `'RS'` or `'RR'`.                                                                   |
-| `currentSchema`, `currentPath`, `clientInfo` |                  | Applied right after connecting.                                                                     |
-| `types`                                      |                  | Type mapping for every query, see [below](#rows-columns-and-types).                                 |
-| `trace`                                      | `DB2_NODE_TRACE` | Protocol trace: `true` (stderr) or a function that gets each line. Never shows the password.        |
+| Option                                       | Default          |                                                                                                                         |
+| -------------------------------------------- | ---------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `ssl`                                        | `false`          | `true`, or Node TLS options (`ca`, `servername`, ...). String key `SECURITY=SSL`.                                       |
+| `securityMechanism`                          | `'auto'`         | `'USRIDPWD'` (clear text, use with TLS) or `'EUSRIDPWD'` (encrypted). `auto` encrypts on plain TCP.                     |
+| `encryptionAlgorithm`                        | `'auto'`         | Cipher for `EUSRIDPWD`: `'AES'` or `'DES'`. `auto` tries AES, then DES. String key `AUTHENTICATION=SERVER_ENCRYPT_AES`. |
+| `connectTimeout`                             | `30000`          | ms for the TCP/TLS connect, and again for the handshake.                                                                |
+| `signal`                                     |                  | An `AbortSignal` that cancels the connect.                                                                              |
+| `autocommit`                                 | `true`           | Commit after every statement.                                                                                           |
+| `isolation`                                  | `'CS'`           | `'UR'`, `'CS'`, `'RS'` or `'RR'`.                                                                                       |
+| `currentSchema`, `currentPath`, `clientInfo` |                  | Applied right after connecting.                                                                                         |
+| `types`                                      |                  | Type mapping for every query, see [below](#rows-columns-and-types).                                                     |
+| `trace`                                      | `DB2_NODE_TRACE` | Protocol trace: `true` (stderr) or a function that gets each line. Never shows the password.                            |
 
 ## Running SQL
 

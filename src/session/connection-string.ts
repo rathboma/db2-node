@@ -1,4 +1,4 @@
-import type { ClientInfo, ConnectOptions, SecurityMechanism } from './options'
+import type { ClientInfo, ConnectOptions } from './options'
 import type { IsolationLevel } from './sections'
 
 /**
@@ -54,7 +54,7 @@ const KEYWORDS: Record<string, (out: Target, value: string) => void> = {
     o.sslServerCertificate = v
     o.tls = true
   },
-  AUTHENTICATION: (o, v) => (o.securityMechanism = parseAuthentication(v)),
+  AUTHENTICATION: (o, v) => Object.assign(o, parseAuthentication(v)),
   CONNECTTIMEOUT: (o, v) => (o.connectTimeout = parseSeconds(v, 'CONNECTTIMEOUT')),
   APPNAME: (o, v) => (o.applicationName = v),
   AUTOCOMMIT: (o, v) => (o.autocommit = parseFlag(v, 'AUTOCOMMIT')),
@@ -110,14 +110,20 @@ function parsePath(value: string): string[] {
   return value.split(',').map((n) => parseName(n, 'CURRENTFUNCTIONPATH'))
 }
 
-function parseAuthentication(value: string): SecurityMechanism {
+function parseAuthentication(
+  value: string,
+): Pick<ConnectOptions, 'securityMechanism' | 'encryptionAlgorithm'> {
   switch (value.toUpperCase()) {
     case 'SERVER':
-      return 'USRIDPWD'
+      return { securityMechanism: 'USRIDPWD', encryptionAlgorithm: undefined }
     case 'SERVER_ENCRYPT':
-      return 'EUSRIDPWD'
+      return { securityMechanism: 'EUSRIDPWD', encryptionAlgorithm: undefined }
+    case 'SERVER_ENCRYPT_AES':
+      return { securityMechanism: 'EUSRIDPWD', encryptionAlgorithm: 'AES' }
     default:
-      throw new RangeError(`AUTHENTICATION=${value} is not supported; use SERVER or SERVER_ENCRYPT`)
+      throw new RangeError(
+        `AUTHENTICATION=${value} is not supported; use SERVER, SERVER_ENCRYPT or SERVER_ENCRYPT_AES`,
+      )
   }
 }
 

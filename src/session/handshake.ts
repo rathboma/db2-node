@@ -11,7 +11,7 @@ import type { DdmObject } from '../protocol/ddm'
 import {
   SecMec,
   authError,
-  secMecError,
+  encAlgName,
   secMecName,
   buildAccrdb,
   buildAccsec,
@@ -19,7 +19,6 @@ import {
   buildSecchk,
   expectReply,
   parseAccrdbrm,
-  parseAccsecrd,
   parseExcsatrd,
   parseSecchkrm,
 } from '../protocol/commands'
@@ -31,8 +30,15 @@ import type {
   ServerAttributes,
 } from '../protocol/commands'
 import type { SqlcardOptions } from '../protocol/sql'
-import { EusridpwdKeyAgreement, fallbackSecMec, firstSecMec } from './auth'
-import type { ImplementedSecMec } from './auth'
+import {
+  EusridpwdKeyAgreement,
+  accepts,
+  nextProposal,
+  proposals,
+  readAccsecReply,
+  sendsEncalg,
+} from './auth'
+import type { Proposal } from './auth'
 import { newCorrelationToken } from './correlation-token'
 import type { NormalizedOptions } from './options'
 import { buildServerProfile, classIsLittleEndian } from './server-profile'
@@ -115,7 +121,7 @@ interface Security {
   attrs: ServerAttributes
   /** Codec for DDM strings from here on. */
   codec: Codec
-  secmec: ImplementedSecMec
+  proposal: Proposal
   keys: EusridpwdKeyAgreement | undefined
   accepted: AccsecReply
 }
@@ -126,10 +132,23 @@ async function exchangeAttributes(
   trace: (message: string) => void,
 ): Promise<Security> {
   const ebcdic = getCodec(DDM_DEFAULT_CCSID)
-  let secmec = firstSecMec(options.securityMechanism, verifiedTls(options))
-  let keys = keyAgreement(secmec)
+  const candidates = proposals(options, verifiedTls(options))
+  let proposal = candidates[0]!
+  let keys = keyAgreement(proposal)
   const accsec = (codec: Codec) =>
-    buildAccsec({ secmec, rdbnam: options.database, sectkn: keys?.publicKey }, codec)
+    buildAccsec(
+      {
+        secmec: proposal.secmec,
+        rdbnam: options.database,
+        sectkn: keys?.publicKey,
+        // DES is what a server assumes without ENCALG, and older servers may not know it.
+        encalg:
+          proposal.secmec === SecMec.EUSRIDPWD && sendsEncalg(proposal)
+            ? proposal.encalg
+            : undefined,
+      },
+      codec,
+    )
   const [excsatReplies, accsecReplies] = await exchange([
     buildExcsat(excsatRequest(options), ebcdic),
     accsec(ebcdic),
@@ -139,20 +158,22 @@ async function exchangeAttributes(
   )
   const codec = getCodec(negotiatedDdmCcsid(attrs.managers.get(CP.UNICODEMGR)))
   const securityCtx = ctx('negotiating security', codec)
-  let accepted = parseAccsecrd(expectReply(accsecReplies!, CP.ACCSECRD, securityCtx))
-  if (!accepts(accepted, secmec)) {
-    secmec = fallbackSecMec(options.securityMechanism, secmec, accepted.secmec)
-    trace(`server refused security mechanism; using ${secMecName(secmec)}`)
-    if (secmec === SecMec.USRIDPWD && !verifiedTls(options)) {
+  const read = (replies: DdmObject[]) => readAccsecReply(replies, proposal, candidates, securityCtx)
+  let accepted = read(accsecReplies!)
+  // Each refusal moves to a proposal not tried yet, so this ends.
+  const tried = [proposal]
+  while (!accepts(accepted, proposal)) {
+    proposal = nextProposal(candidates, tried, accepted)
+    tried.push(proposal)
+    trace(`server refused the security mechanism or cipher; using ${describe(proposal)}`)
+    if (proposal.secmec === SecMec.USRIDPWD && !verifiedTls(options)) {
       trace('the password is sent in clear text: use TLS to protect it')
     }
-    keys = keyAgreement(secmec)
+    keys = keyAgreement(proposal)
     const [retry] = await exchange([accsec(codec)])
-    accepted = parseAccsecrd(expectReply(retry!, CP.ACCSECRD, securityCtx))
-    // The server refused the mechanism it had just listed.
-    if (!accepts(accepted, secmec)) throw secMecError([secmec], accepted.secmec)
+    accepted = read(retry!)
   }
-  return { attrs, codec, secmec, keys, accepted }
+  return { attrs, codec, proposal, keys, accepted }
 }
 
 /** The EXCSAT the driver sends; INTRDBRQS connections send it too. */
@@ -171,8 +192,16 @@ function verifiedTls(options: NormalizedOptions): boolean {
   return options.ssl !== false && options.ssl.rejectUnauthorized !== false
 }
 
-function keyAgreement(secmec: ImplementedSecMec): EusridpwdKeyAgreement | undefined {
-  return secmec === SecMec.EUSRIDPWD ? new EusridpwdKeyAgreement() : undefined
+function keyAgreement(proposal: Proposal): EusridpwdKeyAgreement | undefined {
+  return proposal.secmec === SecMec.EUSRIDPWD
+    ? new EusridpwdKeyAgreement(proposal.encalg)
+    : undefined
+}
+
+/** `EUSRIDPWD (9) with AES (2)`, for the trace. */
+function describe(proposal: Proposal): string {
+  const name = secMecName(proposal.secmec)
+  return proposal.secmec === SecMec.EUSRIDPWD ? `${name} with ${encAlgName(proposal.encalg)}` : name
 }
 
 function ctx(
@@ -183,15 +212,11 @@ function ctx(
   return { context, codec, sqlcard }
 }
 
-/** The server took `secmec`: it lists it and reports no security problem. */
-function accepts(reply: AccsecReply, secmec: number): boolean {
-  return (reply.secchkcd ?? 0) === 0 && reply.secmec.includes(secmec)
-}
-
 function credentials(
-  { secmec, keys, accepted, codec }: Security,
+  { proposal, keys, accepted, codec }: Security,
   options: NormalizedOptions,
 ): SecchkCredentials {
+  const { secmec } = proposal
   if (secmec === SecMec.USRIDPWD) return { secmec, user: options.user, password: options.password }
   if (!keys || !accepted.sectkn) throw authError(0x0b)
   const user = codec.encode(options.user)
@@ -200,6 +225,7 @@ function credentials(
     const [encryptedUser, encryptedPassword] = keys.encrypt(accepted.sectkn, [user, password])
     return { secmec, encryptedUser: encryptedUser!, encryptedPassword: encryptedPassword! }
   } finally {
+    user.fill(0)
     password.fill(0)
   }
 }
