@@ -29,7 +29,6 @@ import { rowShaper } from './rows'
 import type { ResultRow } from './rows'
 import { checkEndUnitOfWork, commitEntry } from './unit-of-work'
 import { BlockLobs, lobExpired } from './lobs'
-import type { ChunkSource } from './lobs'
 
 /** SQLCODE +100: no more rows. */
 const NOT_FOUND = 100
@@ -46,7 +45,7 @@ const QUERY_ENDS = new Set<number>([CP.ENDQRYRM, CP.ABNUOWRM, CP.QRYNOPRM])
  * section is given back once the cursor is closed on the server (or the
  * session is gone).
  */
-export class Cursor<T = ResultRow> implements AsyncIterable<T>, ChunkSource {
+export class Cursor<T = ResultRow> implements AsyncIterable<T> {
   /** Warnings from opening and fetching (positive SQLCODEs). */
   readonly warnings: SqlWarning[] = []
   private readonly shape: (row: Row) => T
