@@ -6,6 +6,8 @@ import {
   decodeDate,
   decodeDecfloat,
   decodeDouble,
+  decodeHexFloat,
+  decodeHexReal,
   decodeInteger,
   decodePacked,
   decodeReal,
@@ -28,6 +30,8 @@ export interface SessionCcsids {
 
 export interface CellContext {
   littleEndian: boolean
+  /** REAL and DOUBLE are System/370 hexadecimal floats (TYPDEFNAM QTDSQL370), not IEEE. */
+  hexFloat?: boolean
   ccsids: SessionCcsids
   types: TypeOptions
 }
@@ -67,9 +71,13 @@ export class Cursor {
 
 const codecCache = new Map<number, Codec>()
 
-/** Codec for a field's character set, looked up when first needed. */
+/**
+ * Codec for a field's character data, looked up when first needed: the
+ * field's own CCSID when a late descriptor gave it one, else the session's
+ * CCSID for its character set.
+ */
 export function charCodec(field: FieldDescriptor, ccsids: SessionCcsids): Codec {
-  const ccsid = field.charset === 'binary' ? undefined : ccsids[field.charset]
+  const ccsid = field.charset === 'binary' ? undefined : (field.ccsid ?? ccsids[field.charset])
   if (ccsid === undefined) {
     throw new Db2ProtocolError(`no ${field.charset.toUpperCase()} CCSID for character data`)
   }
@@ -95,6 +103,7 @@ export function decodeCell(c: Cursor, f: FieldDescriptor, ctx: CellContext): unk
     }
     case 'float': {
       const at = c.take(f.length)
+      if (ctx.hexFloat) return f.length === 4 ? decodeHexReal(d, at) : decodeHexFloat(d, at, 8)
       return f.length === 4
         ? decodeReal(d, at, ctx.littleEndian)
         : decodeDouble(d, at, ctx.littleEndian)

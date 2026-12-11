@@ -61,6 +61,7 @@ const KEYWORDS: Record<string, (out: Target, value: string) => void> = {
   TXNISOLATION: (o, v) => (o.isolation = parseIsolation(v)),
   CURRENTSCHEMA: (o, v) => (o.currentSchema = parseName(v, 'CURRENTSCHEMA')),
   CURRENTFUNCTIONPATH: (o, v) => (o.currentPath = parsePath(v)),
+  CURRENTPACKAGESET: (o, v) => (o.packageCollection = parseName(v, 'CURRENTPACKAGESET')),
   CLIENTUSERID: (o, v) => (clientInfo(o).user = v),
   CLIENTWRKSTNNAME: (o, v) => (clientInfo(o).workstation = v),
   CLIENTAPPLNAME: (o, v) => (clientInfo(o).application = v),

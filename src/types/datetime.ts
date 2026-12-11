@@ -5,15 +5,38 @@ import type { TypeOptions } from './options'
 // `hh.mm.ss` and TIMESTAMP `yyyy-mm-dd-hh.mm.ss[.f...]` with 0-12 fraction
 // digits (Db2's ISO formats in DRDA). The driver returns SQL-style strings
 // so that values read back and print the way people write them.
+//
+// In case a server sends DATE and TIME in its installation's default format
+// instead (Db2 for z/OS DATE/TIME in DSNHDECP, IBM i job date format; not
+// yet seen on a live server), USA `mm/dd/yyyy` and `hh:mm AM`, EUR
+// `dd.mm.yyyy` and `hh.mm.ss` and JIS `yyyy-mm-dd` and `hh:mm:ss` are read
+// into the ISO forms. USA times have no seconds, and USA `12:00 AM` reads
+// as midnight (00:00:00), never 24:00:00. TIMESTAMP has one format everywhere.
 
-/** `yyyy-mm-dd` as sent. */
+const USA_DATE = /^(\d{2})\/(\d{2})\/(\d{4})$/
+const EUR_DATE = /^(\d{2})\.(\d{2})\.(\d{4})$/
+const USA_TIME = /^(\d{2}):(\d{2}) ([AP])M$/
+
+/** DATE as `yyyy-mm-dd` (or a local `Date`), from any Db2 date format. */
 export function decodeDate(text: string, mode: TypeOptions['dates']): string | Date {
-  if (mode === 'date') return localDate(text, '00:00:00')
-  return text
+  const m = USA_DATE.exec(text) ?? EUR_DATE.exec(text)
+  const iso = !m
+    ? text
+    : m.input.includes('/')
+      ? `${m[3]}-${m[1]}-${m[2]}`
+      : `${m[3]}-${m[2]}-${m[1]}`
+  if (mode === 'date') return localDate(iso, '00:00:00')
+  return iso
 }
 
-/** `hh.mm.ss` to `hh:mm:ss`. TIME stays a string in every mode. */
+/** TIME as `hh:mm:ss`, from any Db2 time format. TIME stays a string in every mode. */
 export function decodeTime(text: string): string {
+  const usa = USA_TIME.exec(text)
+  if (usa) {
+    // 12:00 AM is midnight and 12:00 PM noon; Db2 writes midnight as 00:00 AM too.
+    const h = (Number(usa[1]) % 12) + (usa[3] === 'P' ? 12 : 0)
+    return `${pad(h)}:${usa[2]}:00`
+  }
   return text.replace(/\./g, ':')
 }
 

@@ -178,9 +178,8 @@ export class PreparedStatement {
       )
     }
     if (values.length === 0) return []
-    const { sqldta, extdta } = encodeSqldta(values, this.parameters, {
-      littleEndian: this.session.server.littleEndian,
-    })
+    // The driver's own byte order (ACCRDB TYPDEFNAM), not the server's.
+    const { sqldta, extdta } = encodeSqldta(values, this.parameters, this.session.sql.parameters)
     return [data(sqldta), ...extdta.map(data)]
   }
 

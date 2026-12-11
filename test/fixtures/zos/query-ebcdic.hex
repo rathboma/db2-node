@@ -1,0 +1,61 @@
+# Hand-built Db2 for z/OS style query reply (not recorded: no z/OS server is
+# available, see README.md#other-platforms-zos-and-ibm-i). The server profile is
+# TYPDEFNAM QTDSQL370 (big-endian integers, System/370 hexadecimal floats)
+# with TYPDEFOVR CCSIDSBC 37 only: an SBCS EBCDIC subsystem. Late
+# descriptors (MDD + SDA) give a Unicode column CCSID 1208, a German column
+# CCSID 273, and a FOR BIT DATA column CCSID 65535.
+
+@recv
+00 70 d0 53 00 01                                            # OBJDSS, chained, same correlator, corr=1
+00 6a 24 1a                                                  # QRYDSC
+07 78 00 01 01 01 3f                                         # MDD: DRDA type 3F (nullable VARMIXED)
+0c 70 81 11 00 00 04 b8 01 00 7f ff                          # SDA LID 81: CCSID 1208
+07 78 00 01 01 01 31                                         # MDD: DRDA type 31 (nullable FIXSBCS)
+0c 70 82 11 00 00 01 11 01 00 7f ff                          # SDA LID 82: CCSID 273
+07 78 00 01 01 01 31                                         # MDD: DRDA type 31 (nullable FIXSBCS)
+0c 70 83 11 00 00 ff ff 01 00 7f ff                          # SDA LID 83: CCSID 65535
+21 76 d0                                                     # NGDA SQLDTAGRP, 10 fields
+02 00 04                                                     # INTEGER NOT NULL
+0b 00 08                                                     # DOUBLE
+0f 07 02                                                     # DECIMAL(7,2)
+33 00 14                                                     # VARCHAR(20), CCSID 37
+81 00 20                                                     # LID 81: VARCHAR(32), CCSID 1208
+21 00 0a                                                     # DATE
+23 00 08                                                     # TIME
+05 00 02                                                     # SMALLINT
+82 00 05                                                     # LID 82: CHAR(5), CCSID 273
+83 00 02                                                     # LID 83: CHAR(2) FOR BIT DATA
+06 71 e0 d0 00 00                                            # RLO SQLCADTA
+06 71 f0 e0 00 00                                            # RLO SQLDTARD
+00 ab d0 03 00 01                                            # OBJDSS, last in chain, corr=1
+00 a5 24 1b                                                  # QRYDTA
+ff                                                           # row 1: SQLCAGRP null
+00                                                           # SQLDTAGRP present
+00 00 00 2a                                                  # INTEGER 42, big-endian
+00 41 18 00 00 00 00 00 00                                   # DOUBLE 1.5 (HFP 0x.18 * 16^1)
+00 12 34 56 7c                                               # DECIMAL 12345.67, packed
+00 00 05 c8 85 93 93 96                                      # VARCHAR 'Hello' in CCSID 37
+00 00 0a 68 c3 a9 6c 6c 6f 20 e2 82 ac                       # VARCHAR 'héllo €' in UTF-8
+00 f0 f2 61 f2 f9 61 f2 f0 f2 f4                             # DATE '02/29/2024' (USA format) in CCSID 37
+00 f1 f3 4b f4 f5 4b f3 f0                                   # TIME '13.45.30' in CCSID 37
+00 00 07                                                     # SMALLINT 7
+00 c7 99 d0 a1 85                                            # CHAR 'Grüße' in CCSID 273
+00 01 02                                                     # CHAR FOR BIT DATA x0102
+ff                                                           # row 2: SQLCAGRP null
+00                                                           # SQLDTAGRP present
+ff ff ff f9                                                  # INTEGER -7
+ff                                                           # DOUBLE null
+00 00 00 05 0d                                               # DECIMAL -0.50
+ff                                                           # VARCHAR null
+ff                                                           # VARCHAR null
+ff                                                           # DATE null
+ff                                                           # TIME null
+ff                                                           # SMALLINT null
+ff                                                           # CHAR null
+ff                                                           # CHAR null
+00                                                           # row 3: SQLCAGRP
+00 00 00 64 f0 f2 f0 f0 f0 c4 e2 d5 e7 d9 c6 c6 40           # SQLCODE +100, SQLSTATE 02000, SQLERRPROC
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 40 40 40 40 40 40 40 40 40 40 40 # SQLCAXGRP: SQLERRD, SQLWARN
+00 07 c4 e2 d5 d3 d6 c3 f1 00 00 00 00                       # RDBNAM, no tokens
+ff                                                           # SQLDIAGGRP null
+ff                                                           # SQLDTAGRP null: no row

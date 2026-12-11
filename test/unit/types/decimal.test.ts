@@ -66,6 +66,11 @@ describe('zoned decimal', () => {
     expect(decodeZoned(hex('f1 f2 d3'), 0, 3, 1)).toBe('-12.3')
     expect(decodeZoned(hex('f0 f0 c5'), 0, 3, 0)).toBe('5')
   })
+
+  it('reads ASCII zones (3 positive, 7 negative)', () => {
+    expect(decodeZoned(hex('31 32 73'), 0, 3, 1)).toBe('-12.3')
+    expect(decodeZoned(hex('30 34 32'), 0, 3, 0)).toBe('42')
+  })
 })
 
 describe('parseDecimal', () => {
