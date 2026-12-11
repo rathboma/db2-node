@@ -264,6 +264,7 @@ function resultSetColumns(session: Session, replies: readonly DdmObject[]): Colu
     littleEndian: sqlcard.littleEndian,
     codec: sqlcard.codec,
     mixedCodec: sqlcard.mixedCodec,
+    sqlam: session.sql.sqlam,
   }).columns
 }
 

@@ -16,6 +16,8 @@ import { checkEndUnitOfWork, commitEntry } from './unit-of-work'
 export interface BatchOptions extends RequestOptions {
   /** Most rows sent in one round trip. Default 1000. */
   rowsPerRequest?: number
+  /** @internal Run before each round trip (to prepare the statement again). */
+  before?: () => Promise<void>
 }
 
 export interface BatchResult {
@@ -52,6 +54,7 @@ export async function runBatch(
   const warnings: SqlWarning[] = []
   let next = 0
   while (next < rows.length) {
+    await options.before?.()
     const { entries, count } = chainRows(session, target, parameters, rows, next, perRequest)
     const autocommit = session.autocommit
     if (autocommit) entries.push(commitEntry())

@@ -17,6 +17,9 @@ importers:
       '@vitest/coverage-v8':
         specifier: ^5.1.2
         version: 5.1.2(vitest@5.1.2)
+      db2-zos-emulator:
+        specifier: github:rathboma/DB2-IBM-zos-dev-emulator#17399734a6b35afb18051888f14e35d3b6ac24d2
+        version: https://codeload.github.com/rathboma/DB2-IBM-zos-dev-emulator/tar.gz/17399734a6b35afb18051888f14e35d3b6ac24d2
       eslint:
         specifier: ^10.16.0
         version: 10.16.0
@@ -976,6 +979,12 @@ packages:
   cross-spawn@7.1.2:
     resolution: {integrity: sha512-8BPK2r+sKWC8sDinRwLwrFMq2lXTBBwzYYEB9LiCznfMurOi4FOvQflq3XOLGG+HPdMSVpe+k/s96+AtDEOgPg==}
     engines: {node: '>= 8'}
+
+  db2-zos-emulator@https://codeload.github.com/rathboma/DB2-IBM-zos-dev-emulator/tar.gz/17399734a6b35afb18051888f14e35d3b6ac24d2:
+    resolution: {tarball: https://codeload.github.com/rathboma/DB2-IBM-zos-dev-emulator/tar.gz/17399734a6b35afb18051888f14e35d3b6ac24d2}
+    version: 0.1.0
+    engines: {node: '>=22.13'}
+    hasBin: true
 
   debug@4.4.3:
     resolution: {integrity: sha512-RGwwWnwQvkVfavKVt22FGLw+xYSdzARwm0ru6DhTVA3umU5hZc28V3kO4stgYryrTlLpuvgI9GiijltAjNbcqA==}
@@ -2711,6 +2720,8 @@ snapshots:
       path-key: 3.1.1
       shebang-command: 2.0.0
       which: 2.0.2
+
+  db2-zos-emulator@https://codeload.github.com/rathboma/DB2-IBM-zos-dev-emulator/tar.gz/17399734a6b35afb18051888f14e35d3b6ac24d2: {}
 
   debug@4.4.3:
     dependencies:

@@ -71,4 +71,49 @@ describe('parseSqldard', () => {
     )
     expect(() => parseSqldard(data.subarray(0, data.length - 3), options)).toThrow(Db2ProtocolError)
   })
+
+  it('reads the DRDA 4 layout a server below SQLAM 10 sends', () => {
+    const be = { littleEndian: false, codec: getCodec(1208) }
+    const str = (t: string) => {
+      const b = Buffer.from(t, 'utf8')
+      const n = Buffer.alloc(2)
+      n.writeUInt16BE(b.length)
+      return Buffer.concat([n, b])
+    }
+    const name = (t: string) => Buffer.concat([str(t), str('')])
+    const head = Buffer.alloc(16)
+    head.writeInt16BE(0, 0) // precision
+    head.writeInt16BE(0, 2) // scale
+    head.writeBigInt64BE(10n, 4) // length
+    head.writeInt16BE(449, 12) // nullable VARCHAR
+    head.writeUInt16BE(1208, 14)
+    const column = Buffer.concat([
+      head,
+      Buffer.of(0x00, 0, 0), // SQLDOPTGRP present, named
+      name('NAME'),
+      name(''),
+      name(''),
+      Buffer.of(0xff), // no SQLUDTGRP
+      Buffer.of(0x00, 0, 1, 0, 1, 0, 0, 0, 0), // SQLDXGRP: key, updatable, gen, mode
+      str(''), // SQLXRDBNAM
+      name(''),
+      name('T1'),
+      name('IBMUSER'),
+      name('NAME'),
+    ])
+    const data = Buffer.concat([Buffer.of(0xff, 0xff, 0, 1), column])
+    const { columns } = parseSqldard(data, { ...be, sqlam: 7 })
+    expect(columns[0]).toMatchObject({
+      name: 'NAME',
+      typeName: 'VARCHAR',
+      length: 10,
+      ccsid: 1208,
+      nullable: true,
+      keyMember: true,
+      table: 'T1',
+      schema: 'IBMUSER',
+    })
+    // Read as SQLAM 10 the same bytes run short.
+    expect(() => parseSqldard(data, be)).toThrow(Db2ProtocolError)
+  })
 })

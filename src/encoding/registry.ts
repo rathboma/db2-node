@@ -22,6 +22,9 @@ const FACTORIES = new Map<number, Factory>([
   [13488, () => createUtf16Codec(13488, 'UCS-2BE', true)],
   [1202, () => createUtf16Codec(1202, 'UTF-16LE', false)],
   [819, () => createLatin1Codec(819)],
+  // US-ASCII: Db2 for z/OS Unicode tables use it for FOR SBCS DATA columns
+  // (USCCSID). Its bytes are 0x00-0x7F, which Latin-1 decodes the same way.
+  [367, () => createLatin1Codec(367)],
   ...CODE_PAGE_TABLES.map((page): [number, Factory] => [
     page.ccsid,
     () => createSingleByteCodec(page),

@@ -57,25 +57,37 @@ export interface SqldardOptions {
   codec: Codec
   /** Codec for mixed (VCM) names: the session's MBC CCSID. Defaults to `codec`. */
   mixedCodec?: Codec
+  /**
+   * SQLAM level the server agreed to in EXCSATRD. Below 10 the SQLDARD has
+   * the DRDA 4 layout, without the SQLAM 10 additions. Default 10.
+   */
+  sqlam?: number
 }
+
+/** SQLAM level from which the SQLDARD carries the fields Db2 LUW 11.5 sends. */
+const SQLAM_10 = 10
 
 /**
  * Parse SQLDARD (DRDA: SQLCARD, SQLDHGRP, SQLNUMROW and one SQLDAGRP per
- * column) as Db2 LUW 11.5 sends it at SQLAM 10. That level adds fields the
- * DRDA 4 layout lacks: 8 bytes after SQLCCSID, two shorts in SQLDXGRP, and empty
- * strings at the end of SQLDHGRP, SQLUDTGRP and SQLDXGRP (shown
- * by live captures in test/fixtures/recorded/driver-*.hex). The parse must
- * end exactly at the end of the data, so a layout mistake fails loudly.
+ * column). At SQLAM 10, as Db2 LUW 11.5 sends it, it has fields the DRDA 4
+ * layout lacks: 8 bytes after SQLCCSID, two shorts in SQLDXGRP, and empty
+ * strings at the end of SQLDHGRP, SQLUDTGRP and SQLDXGRP (shown by live
+ * captures in test/fixtures/recorded/driver-*.hex). A server that agrees to
+ * a lower SQLAM level (Db2 9 for z/OS documents 3-8) sends the DRDA 4 layout,
+ * as Apache Derby writes it; no capture from a real z/OS confirms that yet.
+ * The parse must end exactly at the end of the data, so a layout mistake
+ * fails loudly.
  */
 export function parseSqldard(data: Uint8Array, options: SqldardOptions): Sqldard {
   const mixed = options.mixedCodec ?? options.codec
+  const level10 = (options.sqlam ?? SQLAM_10) >= SQLAM_10
   const { sqlca, end } = readSqlcaGroup(data, 0, options)
   const r = new SqlFieldReader(data, end, options)
   if (r.remaining === 0) return { sqlca, columns: [] }
-  skipStatementHeader(r)
+  skipStatementHeader(r, level10)
   const count = r.i16()
   const columns: ColumnDescriptor[] = []
-  for (let i = 0; i < count; i++) columns.push(readColumn(r, mixed))
+  for (let i = 0; i < count; i++) columns.push(readColumn(r, mixed, level10))
   if (r.remaining !== 0) {
     throw new Db2ProtocolError(`SQLDARD has ${r.remaining} bytes after ${count} columns`, {
       offset: r.pos,
@@ -85,14 +97,14 @@ export function parseSqldard(data: Uint8Array, options: SqldardOptions): Sqldard
 }
 
 /** SQLDHGRP: cursor attributes of the statement. Not used yet. */
-function skipStatementHeader(r: SqlFieldReader) {
+function skipStatementHeader(r: SqlFieldReader, level10: boolean) {
   if (!r.present()) return
   r.skip(12) // SQLDHOLD, SQLDRETURN, SQLDSCROLL, SQLDSENSITIVE, SQLDFCODE, SQLDKEYTYPE
   r.varbytes() // SQLDRDBNAM
   skipNamePair(r) // SQLDSCHEMA
   // SQLAM 10 adds 6 more bytes, zero in every capture: read as three
   // empty strings so that text there would still parse.
-  for (let i = 0; i < 3; i++) r.varbytes()
+  if (level10) for (let i = 0; i < 3; i++) r.varbytes()
 }
 
 const skipNamePair = (r: SqlFieldReader) => {
@@ -100,13 +112,13 @@ const skipNamePair = (r: SqlFieldReader) => {
   r.varbytes()
 }
 
-function readColumn(r: SqlFieldReader, mixed: Codec): ColumnDescriptor {
+function readColumn(r: SqlFieldReader, mixed: Codec, level10: boolean): ColumnDescriptor {
   const precision = r.i16()
   let scale = r.i16()
   const length = Number(r.i64())
   const rawType = r.i16()
   const ccsid = r.u16be()
-  r.skip(8) // SQLAM 10 addition, zero for every column type seen
+  if (level10) r.skip(8) // SQLAM 10 addition, zero for every column type seen
   const sqlType = rawType & ~1
   // Db2 gives a TIMESTAMP's fraction digits only through its length.
   if (sqlType === SqlType.TIMESTAMP) scale = timestampScale(length)
@@ -122,12 +134,12 @@ function readColumn(r: SqlFieldReader, mixed: Codec): ColumnDescriptor {
     scale,
     ccsid,
   }
-  if (r.present()) readOptionalGroup(r, column, mixed)
+  if (r.present()) readOptionalGroup(r, column, mixed, level10)
   return column
 }
 
 /** SQLDOPTGRP: names and labels, then SQLUDTGRP and SQLDXGRP. */
-function readOptionalGroup(r: SqlFieldReader, c: ColumnDescriptor, mixed: Codec) {
+function readOptionalGroup(r: SqlFieldReader, c: ColumnDescriptor, mixed: Codec, level10: boolean) {
   c.unnamed = r.i16() !== 0
   c.name = r.name(mixed)
   c.label = r.name(mixed)
@@ -140,21 +152,23 @@ function readOptionalGroup(r: SqlFieldReader, c: ColumnDescriptor, mixed: Codec)
     c.userType = { schema, name }
     skipNamePair(r)
   }
-  if (r.present()) readExtendedGroup(r, c, mixed)
+  if (r.present()) readExtendedGroup(r, c, mixed, level10)
 }
 
 /** SQLDXGRP: extended describe information. */
-function readExtendedGroup(r: SqlFieldReader, c: ColumnDescriptor, mixed: Codec) {
+function readExtendedGroup(r: SqlFieldReader, c: ColumnDescriptor, mixed: Codec, level10: boolean) {
   c.keyMember = r.i16() !== 0
   c.updatable = r.i16() !== 0
   c.generated = r.i16()
   c.parameterMode = r.i16()
-  r.i16() // SQLAM 10 addition, zero so far
-  c.hidden = r.i16() !== 0
+  if (level10) {
+    r.i16() // SQLAM 10 addition, zero so far
+    c.hidden = r.i16() !== 0
+  }
   r.varbytes() // SQLXRDBNAM
   r.name(mixed) // SQLXCORNAME: correlation name
   c.table = r.name(mixed) || undefined
   c.schema = r.name(mixed).trimEnd() || undefined
   c.baseColumn = r.name(mixed) || undefined
-  skipNamePair(r)
+  if (level10) skipNamePair(r)
 }

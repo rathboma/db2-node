@@ -11,7 +11,7 @@ import type { Connector } from './interrupt'
 import { replyGroups } from './replies'
 import type { ClientInfo, NormalizedOptions } from './options'
 import type { ServerProfile } from './server-profile'
-import { SectionPool, packagesIn } from './sections'
+import { SectionPool, packagesFor } from './sections'
 import type { IsolationLevel } from './sections'
 import { sqlContext } from './sql-context'
 import type { SqlContext } from './sql-context'
@@ -73,8 +73,7 @@ export class Session {
   private profile: ServerProfile | undefined
   private readonly closeListeners = new Set<(error?: Error) => void>()
   private sqlValue: SqlContext | undefined
-  /** Package sections for statements and cursors on this connection. */
-  readonly sections: SectionPool
+  private sectionPool: SectionPool
   /** Unit-of-work tracking, autocommit and the RDBCMTOK policy. */
   readonly transaction = new TransactionState()
   /**
@@ -104,7 +103,7 @@ export class Session {
     private readonly transport: Transport,
     packageCollection: string | undefined,
   ) {
-    this.sections = new SectionPool(packageCollection ? packagesIn(packageCollection) : undefined)
+    this.sectionPool = new SectionPool(packagesFor('LUW', packageCollection))
     // A server that drops an idle connection fails the session right away.
     transport.onClosed((reason) => {
       if (this.stateValue === 'ready') this.fail(reason)
@@ -141,11 +140,17 @@ export class Session {
       session.fail(error)
       throw error
     }
-    if (connector) {
+    // Db2 for z/OS sends no RDBINTTKN: there a cancel can only drop the connection.
+    if (connector && session.server.interruptToken?.length) {
       const { applicationName } = options
       session.interruptServer = (signal) =>
         sendInterrupt(connector, session.server, { applicationName }, signal)
     }
+    // The package set depends on the platform, known only now.
+    const { packageCollection, largePackages } = options
+    session.sectionPool = new SectionPool(
+      packagesFor(session.server.product, packageCollection, largePackages),
+    )
     session.autocommit = options.autocommit
     session.serverMessages = options.serverMessages
     session.isolation = options.isolation
@@ -167,6 +172,11 @@ export class Session {
   }
 
   /** Isolation of statements sent from now on (the package they run in). Default CS. */
+  /** Package sections for statements and cursors on this connection. */
+  get sections(): SectionPool {
+    return this.sectionPool
+  }
+
   get isolation(): IsolationLevel {
     return this.sections.isolation
   }
