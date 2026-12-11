@@ -72,6 +72,7 @@ export class Cursor implements AsyncIterable<ResultRow> {
   ) {
     this.shape = rowShaper(columns, options.rowMode)
     this.blocks = blockOptions(options)
+    session.openStatements.add(this)
   }
 
   /**
@@ -214,6 +215,7 @@ export class Cursor implements AsyncIterable<ResultRow> {
       if (alive && this.opened && this.serverOpen) await this.closeOnServer()
       else if (alive && this.uncommittedFetch && this.autocommit) await this.commit()
     } finally {
+      this.session.openStatements.delete(this)
       this.onClose()
     }
   }

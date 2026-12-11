@@ -18,8 +18,9 @@ import type {
   QueryOptions,
   QueryResult,
 } from '../statement'
-import type { ExecuteOptions } from './connection'
 import { executeArgs } from './arguments'
+import { cancellable } from './request-options'
+import type { ExecuteOptions } from './request-options'
 
 export interface TransactionOptions {
   /** Isolation for this transaction only; the connection's level is restored afterwards. */
@@ -56,21 +57,25 @@ export class Transaction {
   ): Promise<ExecuteResult> {
     return this.track(() => {
       const [values, options] = executeArgs(second, third)
-      return execute(this.session, sql, values, options)
+      return cancellable(options, (r) => execute(this.session, sql, values, r))
     })
   }
 
   /** Run an SQL statement in this transaction and read every row. */
-  query(sql: string, options?: QueryOptions): Promise<QueryResult>
-  query(sql: string, values: readonly unknown[], options?: QueryOptions): Promise<QueryResult>
+  query(sql: string, options?: QueryOptions & ExecuteOptions): Promise<QueryResult>
   query(
     sql: string,
-    second?: readonly unknown[] | QueryOptions,
-    third?: QueryOptions,
+    values: readonly unknown[],
+    options?: QueryOptions & ExecuteOptions,
+  ): Promise<QueryResult>
+  query(
+    sql: string,
+    second?: readonly unknown[] | (QueryOptions & ExecuteOptions),
+    third?: QueryOptions & ExecuteOptions,
   ): Promise<QueryResult> {
     return this.track(() => {
       const [values, options] = executeArgs(second, third)
-      return query(this.session, sql, values, options)
+      return cancellable(options, (r) => query(this.session, sql, values, { ...options, ...r }))
     })
   }
 
@@ -78,22 +83,28 @@ export class Transaction {
   executeBatch(
     sql: string,
     rows: readonly (readonly unknown[])[],
-    options: BatchOptions = {},
+    options: BatchOptions & ExecuteOptions = {},
   ): Promise<BatchResult> {
-    return this.track(() => executeBatch(this.session, sql, rows, options))
+    return this.track(() =>
+      cancellable(options, (r) => executeBatch(this.session, sql, rows, { ...options, ...r })),
+    )
   }
 
   /** Call a stored procedure in this transaction; see Connection.call. */
-  call(sql: string, options?: CallOptions): Promise<CallResult>
-  call(sql: string, values: readonly unknown[], options?: CallOptions): Promise<CallResult>
+  call(sql: string, options?: CallOptions & ExecuteOptions): Promise<CallResult>
   call(
     sql: string,
-    second?: readonly unknown[] | CallOptions,
-    third?: CallOptions,
+    values: readonly unknown[],
+    options?: CallOptions & ExecuteOptions,
+  ): Promise<CallResult>
+  call(
+    sql: string,
+    second?: readonly unknown[] | (CallOptions & ExecuteOptions),
+    third?: CallOptions & ExecuteOptions,
   ): Promise<CallResult> {
     return this.track(() => {
       const [values, options] = executeArgs(second, third)
-      return call(this.session, sql, values, options)
+      return cancellable(options, (r) => call(this.session, sql, values, { ...options, ...r }))
     })
   }
 

@@ -26,6 +26,8 @@ export type SqlErrorCode =
   | 'ROLLED_BACK'
   /** 57033: deadlock or timeout without a rollback. */
   | 'LOCK_TIMEOUT'
+  /** 57014: the statement was cancelled (cancel(), a timeout or an abort signal). */
+  | 'CANCELLED'
   | 'SQL_ERROR'
 
 const STATE_CODES: Record<string, SqlErrorCode> = {
@@ -41,6 +43,7 @@ const STATE_CODES: Record<string, SqlErrorCode> = {
   '23505': 'DUPLICATE_KEY',
   '40001': 'ROLLED_BACK',
   '57033': 'LOCK_TIMEOUT',
+  '57014': 'CANCELLED',
 }
 
 /** The SqlErrorCode for an SQLSTATE. */

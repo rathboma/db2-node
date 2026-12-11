@@ -23,33 +23,45 @@ import type {
   QueryResult,
 } from '../statement'
 import { executeArgs } from './arguments'
+import { cancellable } from './request-options'
+import type { ExecuteOptions } from './request-options'
 import { runTransaction } from './transaction'
 import type { Transaction, TransactionOptions } from './transaction'
 
-export interface ExecuteOptions {
-  /**
-   * Abort the statement. While it waits for an earlier one this just rejects;
-   * once it was sent, aborting closes the connection, because the reply
-   * can no longer be matched (cancellation without that comes later).
-   */
-  signal?: AbortSignal
-}
-
 /** Each connection's session, for the layers above; not part of the public API. */
 const sessions = new WeakMap<Connection, Session>()
+/** Pool leases that were released: their handle no longer reaches the session. */
+const revoked = new WeakSet<Connection>()
+
+/** Connections with a transaction() running; internal, for the pool. */
+const inTransaction = new WeakSet<Connection>()
+
+/** True while `connection.transaction()` runs. Internal: not exported from the package. */
+export function transactionRunning(connection: Connection): boolean {
+  return inTransaction.has(connection)
+}
 
 /** The session behind a connection. Internal: not exported from the package. */
 export function sessionOf(connection: Connection): Session {
   const session = sessions.get(connection)
-  if (!session) throw new TypeError('not a connection made by connect()')
+  if (!session) {
+    if (revoked.has(connection))
+      throw new Db2Error('the connection was released to its pool and cannot be used')
+    throw new TypeError('not a connection made by connect()')
+  }
   return session
+}
+
+/**
+ * Cut a pool lease off from its session: every later call on it throws.
+ * Internal, for the pool, which hands the session out again in a new handle.
+ */
+export function revoke(connection: Connection): void {
+  if (sessions.delete(connection)) revoked.add(connection)
 }
 
 /** An open connection to a Db2 database. */
 export class Connection {
-  /** True while transaction() runs. */
-  #inTransaction = false
-
   private constructor() {}
 
   /** @internal Wraps an open session; use connect(). */
@@ -72,18 +84,16 @@ export class Connection {
    */
   execute(sql: string, options?: ExecuteOptions): Promise<ExecuteResult>
   execute(sql: string, values: readonly unknown[], options?: ExecuteOptions): Promise<ExecuteResult>
-  execute(
+  async execute(
     sql: string,
     second?: readonly unknown[] | ExecuteOptions,
     third?: ExecuteOptions,
   ): Promise<ExecuteResult> {
-    try {
-      const [values, options] = executeArgs(second, third)
-      const session = sessionOf(this)
-      return withServerMessage(session, () => execute(session, sql, values, options))
-    } catch (err) {
-      return Promise.reject(err)
-    }
+    const [values, options] = executeArgs(second, third)
+    const session = sessionOf(this)
+    return await withServerMessage(session, () =>
+      cancellable(options, (r) => execute(session, sql, values, r)),
+    )
   }
 
   /**
@@ -92,20 +102,22 @@ export class Connection {
    * `rowMode: 'array'`); `columns` describes them. A statement that returns
    * no rows is run too, and `rowCount` says how many rows it changed.
    */
-  query(sql: string, options?: QueryOptions): Promise<QueryResult>
-  query(sql: string, values: readonly unknown[], options?: QueryOptions): Promise<QueryResult>
+  query(sql: string, options?: QueryOptions & ExecuteOptions): Promise<QueryResult>
   query(
     sql: string,
-    second?: readonly unknown[] | QueryOptions,
-    third?: QueryOptions,
+    values: readonly unknown[],
+    options?: QueryOptions & ExecuteOptions,
+  ): Promise<QueryResult>
+  async query(
+    sql: string,
+    second?: readonly unknown[] | (QueryOptions & ExecuteOptions),
+    third?: QueryOptions & ExecuteOptions,
   ): Promise<QueryResult> {
-    try {
-      const [values, options] = executeArgs(second, third)
-      const session = sessionOf(this)
-      return withServerMessage(session, () => query(session, sql, values, options))
-    } catch (err) {
-      return Promise.reject(err)
-    }
+    const [values, options] = executeArgs(second, third)
+    const session = sessionOf(this)
+    return await withServerMessage(session, () =>
+      cancellable(options, (r) => query(session, sql, values, { ...options, ...r })),
+    )
   }
 
   /**
@@ -114,17 +126,15 @@ export class Connection {
    * count; if rows fail, rejects with Db2BatchError. Under autocommit each
    * round trip is committed, so rows before a failure stay.
    */
-  executeBatch(
+  async executeBatch(
     sql: string,
     rows: readonly (readonly unknown[])[],
-    options: BatchOptions = {},
+    options: BatchOptions & ExecuteOptions = {},
   ): Promise<BatchResult> {
-    try {
-      const session = sessionOf(this)
-      return withServerMessage(session, () => executeBatch(session, sql, rows, options))
-    } catch (err) {
-      return Promise.reject(err)
-    }
+    const session = sessionOf(this)
+    return await withServerMessage(session, () =>
+      cancellable(options, (r) => executeBatch(session, sql, rows, { ...options, ...r })),
+    )
   }
 
   /**
@@ -133,29 +143,33 @@ export class Connection {
    * read into `resultSets`. Give one value per marker; OUT ones are ignored.
    * Under autocommit the call is committed once its result sets are read.
    */
-  call(sql: string, options?: CallOptions): Promise<CallResult>
-  call(sql: string, values: readonly unknown[], options?: CallOptions): Promise<CallResult>
+  call(sql: string, options?: CallOptions & ExecuteOptions): Promise<CallResult>
   call(
     sql: string,
-    second?: readonly unknown[] | CallOptions,
-    third?: CallOptions,
+    values: readonly unknown[],
+    options?: CallOptions & ExecuteOptions,
+  ): Promise<CallResult>
+  async call(
+    sql: string,
+    second?: readonly unknown[] | (CallOptions & ExecuteOptions),
+    third?: CallOptions & ExecuteOptions,
   ): Promise<CallResult> {
-    try {
-      const [values, options] = executeArgs(second, third)
-      const session = sessionOf(this)
-      return withServerMessage(session, () => call(session, sql, values, options))
-    } catch (err) {
-      return Promise.reject(err)
-    }
+    const [values, options] = executeArgs(second, third)
+    const session = sessionOf(this)
+    return await withServerMessage(session, () =>
+      cancellable(options, (r) => call(session, sql, values, { ...options, ...r })),
+    )
   }
 
   /**
    * Prepare a statement to run many times with different values. It holds
    * a package section on the server until `close()`.
    */
-  prepare(sql: string, options: ExecuteOptions = {}): Promise<PreparedStatement> {
+  async prepare(sql: string, options: ExecuteOptions = {}): Promise<PreparedStatement> {
     const session = sessionOf(this)
-    return withServerMessage(session, () => PreparedStatement.prepare(session, sql, options))
+    return await withServerMessage(session, () =>
+      cancellable(options, (r) => PreparedStatement.prepare(session, sql, r)),
+    )
   }
 
   /**
@@ -178,7 +192,7 @@ export class Connection {
     const session = sessionOf(this)
     if (on === session.autocommit) return
     session.autocommit = on
-    if (on) await commit(session, options)
+    if (on) await cancellable(options, (r) => commit(session, r))
   }
 
   /**
@@ -198,13 +212,13 @@ export class Connection {
   /** Commit the open unit of work (with autocommit off). */
   async commit(options: ExecuteOptions = {}): Promise<void> {
     this.checkNoTransaction('commit')
-    return await commit(sessionOf(this), options)
+    return await cancellable(options, (r) => commit(sessionOf(this), r))
   }
 
   /** Roll back the open unit of work (with autocommit off). */
   async rollback(options: ExecuteOptions = {}): Promise<void> {
     this.checkNoTransaction('roll back')
-    return await rollback(sessionOf(this), options)
+    return await cancellable(options, (r) => rollback(sessionOf(this), r))
   }
 
   /**
@@ -221,29 +235,41 @@ export class Connection {
     if (typeof fn !== 'function') throw new TypeError('transaction() needs a function')
     if (options.isolation !== undefined) checkIsolation(options.isolation)
     this.checkNoTransaction('start a transaction')
-    this.#inTransaction = true
+    inTransaction.add(this)
     try {
       return await runTransaction(sessionOf(this), fn, options)
     } finally {
-      this.#inTransaction = false
+      inTransaction.delete(this)
     }
   }
 
   /** Set the default schema for unqualified names, exactly as stored (case-sensitive). */
-  setSchema(schema: string, options: ExecuteOptions = {}): Promise<void> {
-    return setSpecialRegisters(sessionOf(this), { schema }, options)
+  async setSchema(schema: string, options: ExecuteOptions = {}): Promise<void> {
+    return await cancellable(options, (r) => setSpecialRegisters(sessionOf(this), { schema }, r))
   }
 
   /** Set the schemas searched for unqualified functions, types and procedures. */
-  setPath(path: readonly string[], options: ExecuteOptions = {}): Promise<void> {
-    return setSpecialRegisters(sessionOf(this), { path }, options)
+  async setPath(path: readonly string[], options: ExecuteOptions = {}): Promise<void> {
+    return await cancellable(options, (r) => setSpecialRegisters(sessionOf(this), { path }, r))
   }
 
   /** Set client information shown in monitoring; unset fields keep their value. */
   async setClientInfo(clientInfo: ClientInfo, options: ExecuteOptions = {}): Promise<void> {
     if (clientInfo === null || typeof clientInfo !== 'object')
       throw new TypeError('clientInfo must be an object')
-    return await setSpecialRegisters(sessionOf(this), { clientInfo }, options)
+    return await cancellable(options, (r) =>
+      setSpecialRegisters(sessionOf(this), { clientInfo }, r),
+    )
+  }
+
+  /**
+   * Cancel the statement running now, if any (statements waiting behind it
+   * are not touched): the server interrupts it and it fails with
+   * Db2SqlError code `CANCELLED`. Returns false when nothing was running.
+   * Where the server cannot interrupt, the connection is closed instead.
+   */
+  cancel(): boolean {
+    return sessionOf(this).cancel()
   }
 
   /** True once the connection is closed or has failed. */
@@ -263,7 +289,8 @@ export class Connection {
   }
 
   private checkNoTransaction(action: string) {
-    if (this.#inTransaction) throw new Db2Error(`cannot ${action} while a transaction() is running`)
+    if (inTransaction.has(this))
+      throw new Db2Error(`cannot ${action} while a transaction() is running`)
   }
 }
 
