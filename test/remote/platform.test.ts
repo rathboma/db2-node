@@ -14,7 +14,7 @@ import { rawExecute, rawQuery } from '../integration/helpers/raw-query'
  *   DB2_REMOTE_SCHEMA  schema (IBM i library) to create the table in; it must
  *                      be journaled on IBM i. Default: the user's own schema.
  *
- * Skipped when DB2_REMOTE is unset. See README.md#other-platforms-zos-and-ibm-i.
+ * Skipped when DB2_REMOTE is unset. See DEVELOPMENT.md#testing.
  */
 const target = process.env.DB2_REMOTE
 const schema = process.env.DB2_REMOTE_SCHEMA

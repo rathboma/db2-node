@@ -1,6 +1,6 @@
 import { defineConfig } from 'vitest/config'
 
-// Integration tests against a real Db2 in Docker. See README.md#testing.
+// Integration tests against a real Db2 in Docker. See DEVELOPMENT.md#testing.
 export default defineConfig({
   test: {
     include: ['test/integration/**/*.test.ts'],

@@ -66,7 +66,7 @@ describe('EBCDIC variant differences', () => {
   })
 
   it('encodes the driver name the way the trace example shows (CCSID 500)', () => {
-    // README trace: EXTNAM 84 82 f2 95 96 84 85
+    // EXCSAT trace: EXTNAM 84 82 f2 95 96 84 85
     expect(getCodec(500).encode('db2node')).toEqualBytes(
       Buffer.from([0x84, 0x82, 0xf2, 0x95, 0x96, 0x84, 0x85]),
     )

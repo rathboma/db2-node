@@ -6,7 +6,7 @@ import local from './eslint/plugin.js'
 
 const lines = (max) => ({ max, skipBlankLines: true, skipComments: true })
 
-// File size rules from README.md#code-guidelines-and-file-sizes.
+// File size rules from DEVELOPMENT.md#code-rules.
 // Generated files (*.generated.ts) are exempt.
 export default tseslint.config(
   { ignores: ['dist/', 'coverage/', 'node_modules/', 'test/lint-fixtures/', 'docs/api/'] },

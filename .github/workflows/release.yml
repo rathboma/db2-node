@@ -1,6 +1,6 @@
 name: Release
 
-# Publishes to npm when a version tag is pushed. See README.md#releasing:
+# Publishes to npm when a version tag is pushed. See DEVELOPMENT.md#releasing:
 # commit a "## x.y.z" section in CHANGELOG.md, run `npm version x.y.z`, then
 # `git push --follow-tags`. Needs npm trusted publishing configured for this
 # repository and workflow, or an NPM_TOKEN secret.

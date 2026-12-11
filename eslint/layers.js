@@ -1,4 +1,4 @@
-// Layer numbers for the architecture in README.md#architecture.
+// Layer numbers for the architecture in DEVELOPMENT.md#architecture.
 // Imports only go down the stack: a file may import from its own layer or any
 // lower one, never a higher one. Paths are relative to src/ without file
 // extensions; the longest matching path wins. Every file in src/ must match.

@@ -1,16 +1,18 @@
 import path from 'node:path'
 import { layerOf } from './layers.js'
 
-/** ESLint rule: imports in src/ only go down the stack (README.md#architecture). */
+/** ESLint rule: imports in src/ only go down the stack (DEVELOPMENT.md#architecture). */
 export const layerImports = {
   meta: {
     type: 'problem',
-    docs: { description: 'Imports only go down the architecture stack (README.md#architecture)' },
+    docs: {
+      description: 'Imports only go down the architecture stack (DEVELOPMENT.md#architecture)',
+    },
     schema: [],
     messages: {
       upward:
         '{{from}} (layer {{fromLayer}}) must not import {{to}} (layer {{toLayer}}). ' +
-        'Imports only go down the stack; see README.md#architecture.',
+        'Imports only go down the stack; see DEVELOPMENT.md#architecture.',
       unlayered: 'src/{{file}} is not in a layer. Add its folder to eslint/layers.js.',
       dynamic: 'Dynamic import() needs a string literal so the layer rule can check it.',
     },

@@ -1,4 +1,4 @@
-// Session: one authenticated DRDA conversation. See README.md#4-session-srcsession.
+// Session: one authenticated DRDA conversation. See DEVELOPMENT.md#architecture.
 export { Session } from './session'
 export type { RequestOptions, SessionRegisters, SessionResource, SessionState } from './session'
 export { openSession } from './connect'

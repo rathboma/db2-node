@@ -1,4 +1,4 @@
-// Public API: connections. See README.md#6-public-api-srcclient-srcindexts.
+// Public API: connections. See DEVELOPMENT.md#architecture.
 export { Connection } from './connection'
 export { connect } from './connect'
 export type { ExecuteOptions } from './request-options'

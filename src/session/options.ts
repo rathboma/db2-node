@@ -47,7 +47,7 @@ export interface ConnectOptions {
   keepAlive?: boolean | number
   /** Name the server shows for this client (EXTNAM), e.g. in `LIST APPLICATIONS`. Default `db2-node`. */
   applicationName?: string
-  /** Protocol trace; see README. Unset follows `DB2_NODE_TRACE`. */
+  /** Protocol trace; see DEVELOPMENT.md#protocol-tracing. Unset follows `DB2_NODE_TRACE`. */
   trace?: TraceOption
   /** Commit after every statement. Default true. */
   autocommit?: boolean
