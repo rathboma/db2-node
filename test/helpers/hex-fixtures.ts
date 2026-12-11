@@ -1,7 +1,14 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { formatDss } from '../../src/trace'
+import {
+  SECRET_CONTAINERS,
+  SECRET_PARAMS,
+  findSecretCodePoint,
+  formatDss,
+  walkDss,
+} from '../../src/trace'
+import type { TraceObject } from '../../src/trace'
 
 /**
  * Hex fixtures: annotated hex dumps of real wire traffic, stored in test/fixtures/.
@@ -65,26 +72,69 @@ export function loadConversation(name: string): HexChunk[] {
  * `loadHexFixture('connect.hex', 'send')`.
  */
 export function loadHexFixture(name: string, direction?: Direction): Buffer {
-  const chunks = loadConversation(name).filter((c) => !direction || c.direction === direction)
+  const all = loadConversation(name)
+  if (direction && all.some((c) => !c.direction)) {
+    throw new Error(`${name}: hex before the first @send/@recv marker has no direction`)
+  }
+  const chunks = all.filter((c) => !direction || c.direction === direction)
   return Buffer.concat(chunks.map((c) => c.bytes))
 }
 
-/** Write chunks as fixture text, annotated with code point names. Used by the recorder. */
+/**
+ * Write chunks as fixture text, annotated with code point names. Used by the
+ * recorder. PASSWORD, NEWPASSWORD and SECTKN data is replaced with `*` bytes
+ * of the same length, so recorded credentials never reach a committed file.
+ */
 export function formatHexFixture(chunks: HexChunk[], header?: string): string {
   const out: string[] = []
   if (header) out.push(...header.split('\n').map((l) => `# ${l}`), '')
   for (const chunk of chunks) {
+    const bytes = scrubSecrets(chunk.bytes)
     if (chunk.direction) out.push(`@${chunk.direction}`)
-    for (const line of formatDss(chunk.bytes)) out.push(`# ${line}`)
-    for (let i = 0; i < chunk.bytes.length; i += 16) {
-      out.push(
-        chunk.bytes
-          .subarray(i, i + 16)
-          .toString('hex')
-          .replace(/(..)(?!$)/g, '$1 '),
-      )
+    for (const line of formatDss(bytes)) out.push(`# ${line}`)
+    for (let i = 0; i < bytes.length; i += 16) {
+      out.push(hexLine(bytes.subarray(i, i + 16)))
     }
     out.push('')
   }
   return out.join('\n')
+}
+
+const hexLine = (b: Buffer) => b.toString('hex').replace(/(..)(?!$)/g, '$1 ')
+
+/** Copy of `bytes` with secret parameter data overwritten. Throws if it cannot tell. */
+export function scrubSecrets(bytes: Buffer): Buffer {
+  const copy = Buffer.from(bytes)
+  for (const frame of walkDss(copy)) {
+    const unsure = frame.segmented || (frame.rest && findSecretCodePoint(frame.rest) !== undefined)
+    if (unsure && hasSecret(frame.objects, frame.rest)) {
+      throw new Error(
+        `cannot scrub secrets from DSS at offset ${frame.offset}; record whole frames`,
+      )
+    }
+    scrubObjects(copy, frame.objects)
+  }
+  return copy
+}
+
+function scrubObjects(buf: Buffer, objects: TraceObject[]): void {
+  for (const obj of objects) {
+    if (SECRET_PARAMS.has(obj.codePoint))
+      buf.fill(0x2a, obj.dataOffset, obj.dataOffset + obj.data.length)
+    else if (obj.children) scrubObjects(buf, obj.children)
+    else if (SECRET_CONTAINERS.has(obj.codePoint) && obj.data.length > 0) {
+      throw new Error(`cannot parse security object at offset ${obj.offset}`)
+    }
+  }
+}
+
+function hasSecret(objects: TraceObject[], rest?: Uint8Array): boolean {
+  const walk = (list: TraceObject[]): boolean =>
+    list.some(
+      (o) =>
+        SECRET_PARAMS.has(o.codePoint) ||
+        SECRET_CONTAINERS.has(o.codePoint) ||
+        walk(o.children ?? []),
+    )
+  return walk(objects) || (rest !== undefined && findSecretCodePoint(rest) !== undefined)
 }

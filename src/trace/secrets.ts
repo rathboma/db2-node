@@ -32,3 +32,15 @@ export const SECRET_NAMES: Record<number, string> = {
   0x14ac: 'ACCSECRD',
   0x1219: 'SECCHKRM',
 }
+
+/**
+ * Offset of the first byte pair that is a secret parameter or security
+ * object code point, or undefined. Used to mask bytes that did not parse.
+ */
+export function findSecretCodePoint(data: Uint8Array): number | undefined {
+  for (let i = 0; i + 1 < data.length; i++) {
+    const cp = (data[i]! << 8) | data[i + 1]!
+    if (SECRET_PARAMS.has(cp) || SECRET_CONTAINERS.has(cp)) return Math.max(0, i - 2)
+  }
+  return undefined
+}

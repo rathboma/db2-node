@@ -46,6 +46,12 @@ describe('lint rules', () => {
     ['src/session/session.ts', '../statement/cursor'],
     ['src/trace/format.ts', '../transport/socket'],
     ['src/statement/cursor.ts', '../index'],
+    ['src/statement/cursor.ts', '../index.js'],
+    ['src/statement/cursor.ts', '..'],
+    ['src/protocol/dss/header.ts', '../commands'],
+    ['src/protocol/dss/header.ts', '../../session'],
+    ['src/protocol/dss/header.ts', '../../session/index.js'],
+    ['src/errors/db2-error.ts', '../protocol/ddm/reader'],
   ])('fails an upward import from %s to %s', async (file, spec) => {
     const messages = await lint(file, `import { x } from '${spec}'\nexport const y = x\n`)
     expect(messages).toContainEqual({ rule: 'local/layer-imports', severity: 2 })
@@ -57,8 +63,25 @@ describe('lint rules', () => {
     ['src/types/decimal.ts', '../encoding/registry'],
     ['src/client/client.ts', '../trace'],
     ['src/index.ts', './client/client'],
+    ['src/protocol/commands/reply-errors.ts', '../../errors'],
+    ['src/protocol/dss/header.ts', '../../transport/framer.js'],
+    ['src/session/session.ts', '../transport'],
   ])('allows %s to import %s', async (file, spec) => {
     expect(await lint(file, `import { x } from '${spec}'\nexport const y = x\n`)).toEqual([])
+  })
+
+  it('catches upward dynamic imports and rejects non-literal ones', async () => {
+    const upward = await lint('src/transport/x.ts', "export const m = import('../session/s')\n")
+    expect(upward).toContainEqual({ rule: 'local/layer-imports', severity: 2 })
+    const dynamic = await lint('src/transport/x.ts', 'const p = "a"\nexport const m = import(p)\n')
+    expect(dynamic).toContainEqual({ rule: 'local/layer-imports', severity: 2 })
+  })
+
+  it('fails a src file outside every layer', async () => {
+    expect(await lint('src/util/x.ts', 'export const x = 1\n')).toContainEqual({
+      rule: 'local/layer-imports',
+      severity: 2,
+    })
   })
 
   it('forbids any in src', async () => {

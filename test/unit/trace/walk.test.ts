@@ -36,6 +36,28 @@ describe('walkDss', () => {
     expect(Buffer.from(frame!.objects[0]!.data).toString()).toBe('xyz')
   })
 
+  it.each([
+    ['8008', '00000003'],
+    ['800a', '000000000003'],
+    ['800c', '0000000000000003'],
+  ])('reads extended length %s', (ll, len) => {
+    const [frame] = walkDss(dss(Buffer.concat([hex(`${ll} 146a ${len}`), Buffer.from('xyz')])))
+    expect(Buffer.from(frame!.objects[0]!.data).toString()).toBe('xyz')
+  })
+
+  it('treats X8004 as data to the end and an explicit 0 as empty', () => {
+    const [streamed] = walkDss(dss(Buffer.concat([hex('8004 146a'), Buffer.from('rest')])))
+    expect(Buffer.from(streamed!.objects[0]!.data).toString()).toBe('rest')
+    const [empty] = walkDss(dss(Buffer.concat([hex('8008 146a 00000000'), ddm(0x1149)])))
+    expect(empty!.objects.map((o) => o.codePoint)).toEqual([0x146a, 0x1149])
+    expect(empty!.objects[0]!.data.length).toBe(0)
+  })
+
+  it('rejects invalid extended length sizes', () => {
+    const [frame] = walkDss(dss(Buffer.concat([hex('8005 146a 03'), Buffer.from('xyz')])))
+    expect(frame).toMatchObject({ error: 'payload is not DDM objects', objects: [] })
+  })
+
   it('joins continuation segments', () => {
     const object = ddm(0x241b, Buffer.alloc(20, 0x41))
     const first = object.subarray(0, 10)

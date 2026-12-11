@@ -48,8 +48,8 @@ Electron apps such as [Beekeeper Studio](https://github.com/beekeeper-studio/bee
 
 ## Architecture
 
-The driver is a stack of layers. Each layer only talks to the one directly below
-it, and only the top layer is public.
+The driver is a stack of layers. Imports only go down the stack; a layer may use
+any layer below it. Only the top layer is public.
 
 ```
 ┌──────────────────────────────────────────────────────────────┐
@@ -66,6 +66,9 @@ it, and only the top layer is public.
 ├──────────────────────────────────────────────────────────────┤
 │ 1. Transport      socket / TLS, framing, timeouts             │  src/transport/
 └──────────────────────────────────────────────────────────────┘
+Shared (layer 0, used by every layer, imports none of them):
+  src/errors/   Db2Error and its subclasses
+  src/trace/    protocol trace logging
 ```
 
 ### 1. Transport (`src/transport/`)
@@ -75,7 +78,8 @@ it, and only the top layer is public.
   can be unit tested with an in-memory transport that replays recorded bytes.
 - Owns connect timeout, keepalive, TLS options (CA, `rejectUnauthorized`, SNI) and
   socket error propagation. It knows nothing about DDM beyond the 6-byte DSS header
-  needed to cut the byte stream into frames.
+  needed to cut the byte stream into frames. That frame splitter lives here, and
+  `protocol/dss/` imports it rather than parsing the header a second time.
 
 ### 2. Codecs (`src/protocol/`, `src/types/`, `src/encoding/`)
 
@@ -110,7 +114,8 @@ function: `excsat.ts`, `accsec.ts`, `secchk.ts`, `accrdb.ts`, `excsqlimm.ts`,
 `prpsqlstt.ts`, `dscsqlstt.ts`, `opnqry.ts`, `cntqry.ts`, `clsqry.ts`, `excsqlstt.ts`,
 `excsqlset.ts`, `rdbcmm.ts`, `rdbrllbck.ts`, `intrdbrqs.ts`. Reply messages
 (`*RM` codes such as `SQLERRRM`, `RDBNACRM`, `PRCCNVRM`) are parsed into typed
-objects and turned into `Db2Error`s in one place (`protocol/errors.ts`).
+objects and turned into `Db2Error`s in one place
+(`protocol/commands/reply-errors.ts`), using the error classes from `src/errors/`.
 
 ### 4. Session (`src/session/`)
 
@@ -248,8 +253,11 @@ pnpm test:smoke    # import dist/ from both ESM and CommonJS
 received with its structure and code point names. `trace: true` writes to
 stderr, `trace: (line) => ...` receives each line, and `trace: false` turns it
 off even when the variable is set. `PASSWORD`, `NEWPASSWORD` and `SECTKN` data
-is always masked, and a security command whose payload cannot be parsed is
-masked whole.
+is always masked, a security command whose payload cannot be parsed is masked
+whole, and bytes that do not start with a DSS header are not shown. The
+transport passes whole frames from its framer, never raw socket chunks. User
+ids, SQL text and parameter values are not masked, so a trace can still hold
+secrets written into SQL.
 
 ```
 db2-node #2 >> send 45 bytes
@@ -260,8 +268,10 @@ db2-node #2 >> send 45 bytes
 ```
 
 Trace lives in `src/trace/`, below every other layer, so it parses DSS and DDM
-headers on its own and never throws on bad input. The DDM code point registry
-calls `registerCodePointNames()` to give it names.
+headers on its own and never throws on bad input. It gets code point names from
+an explicit `registerCodePointNames()` call, made by the session when it starts,
+not from an import side effect, because the package is `sideEffects: false` and
+bundlers may drop such imports.
 
 ## Testing
 
@@ -330,8 +340,9 @@ spec. These are the rules:
   beyond that, split by scenario.
 - **Layering**: imports only go down the stack in the [Architecture](#architecture)
   diagram, enforced by the local `layer-imports` lint rule (`eslint/layers.js`
-  holds the layer map). Codecs never do I/O. `src/trace/` is shared by every
-  layer and imports none of them. Only `src/index.ts` is public.
+  holds the layer map, and every file in `src/` must be in a layer). Codecs never
+  do I/O. `src/errors/` and `src/trace/` are shared by every layer and import
+  none of them. Only `src/index.ts` is public.
 - **No runtime dependencies** without discussion. TypeScript `strict`, no `any` in
   `src/` except at well-commented protocol boundaries.
 - **Spec references**: code implementing a spec rule cites it, e.g.

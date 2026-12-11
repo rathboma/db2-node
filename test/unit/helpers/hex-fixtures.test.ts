@@ -57,6 +57,31 @@ describe('hex fixtures', () => {
   })
 })
 
+describe('fixture secret scrubbing', () => {
+  const secchk = dss(
+    ddm(0x106e, ddm(0x11a0, Buffer.from('db2inst1')), ddm(0x11a1, Buffer.from('hunter2'))),
+  )
+
+  it('replaces the password with * of the same length', () => {
+    const text = formatHexFixture([{ direction: 'send', bytes: secchk }])
+    const [chunk] = parseHexFixture(text)
+    expect(chunk!.bytes.length).toBe(secchk.length)
+    expect(chunk!.bytes.toString('latin1')).toContain('db2inst1')
+    expect(chunk!.bytes.toString('latin1')).toContain('*******')
+    expect(text).not.toMatch(/68 75 6e/)
+  })
+
+  it('refuses to write a security frame it cannot parse', () => {
+    expect(() => formatHexFixture([{ bytes: secchk.subarray(0, secchk.length - 2) }])).toThrow(
+      /cannot scrub/,
+    )
+  })
+
+  it('rejects direction filters on fixtures with undirected hex', () => {
+    expect(() => loadHexFixture('examples/undirected.hex', 'send')).toThrow(/no direction/)
+  })
+})
+
 describe('bytes diff', () => {
   it('is undefined for equal buffers', () => {
     expect(bytesDiff(Buffer.from('ab'), Buffer.from('ab'))).toBeUndefined()

@@ -1,7 +1,7 @@
 import path from 'node:path'
 import { layerOf } from './layers.js'
 
-/** ESLint rule: stop a lower layer of src/ importing a higher one. */
+/** ESLint rule: imports in src/ only go down the stack (README.md#architecture). */
 export const layerImports = {
   meta: {
     type: 'problem',
@@ -11,23 +11,32 @@ export const layerImports = {
       upward:
         '{{from}} (layer {{fromLayer}}) must not import {{to}} (layer {{toLayer}}). ' +
         'Imports only go down the stack; see README.md#architecture.',
+      unlayered: 'src/{{file}} is not in a layer. Add its folder to eslint/layers.js.',
+      dynamic: 'Dynamic import() needs a string literal so the layer rule can check it.',
     },
   },
   create(context) {
-    const filename = context.filename
-    const srcRoot = findSrcRoot(filename)
-    if (!srcRoot) return {}
-    const from = layerOf(toPosix(path.relative(srcRoot, filename)))
-    if (!from) return {}
+    const srcRoot = path.join(context.cwd, 'src')
+    const rel = path.relative(srcRoot, context.filename)
+    if (rel.startsWith('..') || path.isAbsolute(rel)) return {}
+    const from = layerOf(toPosix(rel))
 
     function check(node) {
-      const spec = node.source && node.source.value
-      if (typeof spec !== 'string' || !spec.startsWith('.')) return
-      const target = toPosix(path.relative(srcRoot, path.resolve(path.dirname(filename), spec)))
-      const to = layerOf(target) ?? layerOf(`${target}.ts`)
-      if (to && to.layer > from.layer) {
+      const source = node.source
+      if (!source) return
+      const spec = literal(source)
+      if (spec === undefined) {
+        if (node.type === 'ImportExpression') context.report({ node: source, messageId: 'dynamic' })
+        return
+      }
+      if (!spec.startsWith('.')) return
+      const target = toPosix(
+        path.relative(srcRoot, path.resolve(path.dirname(context.filename), spec)),
+      )
+      const to = layerOf(target)
+      if (from && to && to.layer > from.layer) {
         context.report({
-          node: node.source,
+          node: source,
           messageId: 'upward',
           data: { from: from.name, fromLayer: from.layer, to: to.name, toLayer: to.layer },
         })
@@ -35,6 +44,9 @@ export const layerImports = {
     }
 
     return {
+      Program(node) {
+        if (!from) context.report({ node, messageId: 'unlayered', data: { file: toPosix(rel) } })
+      },
       ImportDeclaration: check,
       ExportNamedDeclaration: check,
       ExportAllDeclaration: check,
@@ -43,10 +55,12 @@ export const layerImports = {
   },
 }
 
-function findSrcRoot(filename) {
-  const parts = toPosix(filename).split('/')
-  const i = parts.lastIndexOf('src')
-  return i === -1 ? undefined : parts.slice(0, i + 1).join('/')
+function literal(node) {
+  if (node.type === 'Literal' && typeof node.value === 'string') return node.value
+  if (node.type === 'TemplateLiteral' && node.expressions.length === 0) {
+    return node.quasis[0].value.cooked
+  }
+  return undefined
 }
 
 function toPosix(p) {

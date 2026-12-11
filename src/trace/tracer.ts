@@ -13,7 +13,11 @@ export type Direction = 'send' | 'recv'
 
 export interface Tracer {
   readonly enabled: boolean
-  /** Log bytes written to or read from the socket. */
+  /**
+   * Log whole DSS frames written to or read from the socket. Pass frames from
+   * the framer, not raw socket chunks: bytes that do not start at a DSS
+   * header are not shown, so a split frame would be hidden from the trace.
+   */
   bytes(direction: Direction, buf: Uint8Array): void
   /** Log a free-form event, such as connect or close. */
   event(message: string): void

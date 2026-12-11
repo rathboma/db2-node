@@ -53,10 +53,51 @@ describe('formatDss', () => {
     expect(line).toContain('41 41 41 41 ... +96 bytes  |AAAA|')
   })
 
-  it('shows raw bytes for non-DSS input', () => {
+  it('hides bytes that do not start with a DSS header', () => {
     expect(formatDss(hex('0102'))).toEqual([
       'DSS type=0 corr=0 len=2 @0000 !! not a DSS header',
-      '  raw 2 bytes  01 02  |..|',
+      '  raw 2 bytes [not shown]',
     ])
+  })
+
+  it('does not walk encrypted object DSS payloads', () => {
+    expect(formatDss(dss(ddm(0x2414, Buffer.from('abc')), { type: 4 }))).toEqual([
+      'ENCOBJDSS corr=1 len=13 @0000',
+      '  encrypted 7 bytes',
+    ])
+  })
+})
+
+describe('formatDss never leaks a password', () => {
+  const secchk = dss(
+    ddm(
+      0x106e,
+      ddm(0x11a2, hex('0003')),
+      ddm(0x11a0, Buffer.from('db2inst1')),
+      ddm(0x11a1, Buffer.from('hunter2SECRET')),
+    ),
+  )
+  const leaks = (buf: Uint8Array) => /hunter|SECRET|ECRET|68 75 6e/.test(formatDss(buf).join('\n'))
+
+  it('when the frame is cut at any byte', () => {
+    for (let cut = 1; cut < secchk.length; cut++) {
+      expect(leaks(secchk.subarray(0, cut)), `head cut at ${cut}`).toBe(false)
+      expect(leaks(secchk.subarray(cut)), `tail from ${cut}`).toBe(false)
+    }
+  })
+
+  it('when the DSS has trailing junk', () => {
+    const junk = Buffer.concat([secchk, hex('00')])
+    junk.writeUInt16BE(junk.length, 0)
+    expect(leaks(junk)).toBe(false)
+  })
+
+  it('when a sibling has an extended length that swallows the password', () => {
+    const swallow = Buffer.concat([
+      hex('8004 11a0'),
+      Buffer.from('db2inst1'),
+      ddm(0x11a1, Buffer.from('hunter2')),
+    ])
+    expect(leaks(dss(ddm(0x106e, swallow)))).toBe(false)
   })
 })

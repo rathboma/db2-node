@@ -30,8 +30,10 @@ export interface TraceDss {
   /** True if the object was split across continuation segments. */
   segmented: boolean
   objects: TraceObject[]
-  /** Bytes that could not be parsed as objects. */
+  /** Bytes that could not be parsed as objects (or encrypted payload). */
   rest?: Uint8Array
+  /** True for an encrypted object DSS, whose payload is ciphertext. */
+  encrypted: boolean
   error?: string
 }
 
@@ -39,6 +41,7 @@ const DSS_HEADER = 6
 const DSS_MAGIC = 0xd0
 const CONTINUES = 0x8000
 const MAX_DEPTH = 4
+const ENCOBJDSS = 0x04
 
 /** Walk a buffer holding zero or more complete or partial DSS frames. */
 export function walkDss(buf: Uint8Array): TraceDss[] {
@@ -63,6 +66,7 @@ function walkOne(buf: Uint8Array, offset: number): TraceDss {
     sameCorrelator: false,
     correlationId: 0,
     segmented: false,
+    encrypted: false,
     objects: [],
   }
   if (buf.length - offset < DSS_HEADER || buf[offset + 2] !== DSS_MAGIC) {
@@ -82,9 +86,18 @@ function walkOne(buf: Uint8Array, offset: number): TraceDss {
   frame.segmented = (u16(buf, offset) & CONTINUES) !== 0
   if (error) frame.error = error
 
+  if (frame.type === ENCOBJDSS) {
+    // DRDA: encrypted object DSS. The payload is ciphertext, not DDM objects.
+    frame.encrypted = true
+    frame.rest = payload
+    return frame
+  }
   const objects = walkObjects(payload, offset + DSS_HEADER, 0)
   if (objects) frame.objects = objects
-  else frame.rest = payload
+  else {
+    frame.rest = payload
+    frame.error ??= 'payload is not DDM objects'
+  }
   return frame
 }
 
@@ -150,12 +163,18 @@ function readObject(data: Uint8Array, pos: number, base: number): TraceObject | 
   let header = 4
   let dataLen: number
   if ((ll & 0x8000) !== 0) {
-    // DDM: extended length. Low bits give the header size; the next bytes the data length.
+    // DDM: extended length. The low bits give the header size (4 + 4, 6 or 8
+    // length bytes); X'8004' means the length is unknown and the data runs to
+    // the end of the enclosing object (layer B streaming).
     const extra = (ll & 0x7fff) - 4
-    if (extra <= 0 || extra > 6 || data.length - pos < 4 + extra) return undefined
-    header += extra
-    dataLen = readUIntBE(data, pos + 4, extra)
-    if (dataLen === 0) dataLen = data.length - pos - header // streamed to the end
+    if (extra === 0) {
+      dataLen = data.length - pos - header
+    } else {
+      if (extra !== 4 && extra !== 6 && extra !== 8) return undefined
+      if (data.length - pos < 4 + extra) return undefined
+      header += extra
+      dataLen = readUIntBE(data, pos + 4, extra)
+    }
   } else {
     if (ll < 4) return undefined
     dataLen = ll - 4
