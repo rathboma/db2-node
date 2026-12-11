@@ -22,13 +22,15 @@ export function decodePacked(b: Uint8Array, at: number, precision: number, scale
 
 /**
  * Decode zoned decimal (one digit per byte in the low nibble, sign in the
- * high nibble of the last byte), which some servers use for NUMERIC.
+ * high nibble of the last byte), which Db2 for i can send for NUMERIC.
+ * EBCDIC zones are F (or C) positive and D (or B) negative; ASCII ones
+ * (TYPDEFNAM QTDSQLASC) 3 positive and 7 negative.
  */
 export function decodeZoned(b: Uint8Array, at: number, precision: number, scale: number): string {
   let digits = ''
   for (let i = 0; i < precision; i++) digits += (b[at + i]! & 0x0f).toString(16)
   const sign = b[at + precision - 1]! >> 4
-  return formatDecimal(sign === 0x0d || sign === 0x0b, digits, scale)
+  return formatDecimal(sign === 0x0d || sign === 0x0b || sign === 0x07, digits, scale)
 }
 
 function formatDecimal(negative: boolean, digits: string, scale: number): string {

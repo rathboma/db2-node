@@ -12,9 +12,14 @@ export interface RecordedObject {
 
 /** Every DDM object of a recorded conversation, in order, with continued DSSs joined. */
 export function recordedObjects(name: string): RecordedObject[] {
+  return fixtureObjects(`recorded/${name}.hex`)
+}
+
+/** Every DDM object of a conversation fixture (`zos/query-ebcdic.hex`), in order. */
+export function fixtureObjects(file: string): RecordedObject[] {
   const splitters = { send: new DssFrameSplitter(), recv: new DssFrameSplitter() }
   const out: RecordedObject[] = []
-  for (const chunk of loadConversation(`recorded/${name}.hex`)) {
+  for (const chunk of loadConversation(file)) {
     const direction = chunk.direction!
     for (const frame of splitters[direction].push(chunk.bytes)) {
       for (const obj of readDdmObjects(decodeDss(frame).payload)) {
