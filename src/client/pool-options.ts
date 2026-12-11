@@ -1,4 +1,4 @@
-// Pool settings and their checks. See README.md#6-public-api-srcclient-srcindexts.
+// Pool settings and their checks. See DEVELOPMENT.md#architecture.
 
 export interface PoolOptions {
   /** Most connections open at once, leased, idle, or being opened or reset. Default 10. */

@@ -1,5 +1,5 @@
 // FD:OCA: row descriptors (QRYDSC, FDODSC) and the cells of the rows they
-// describe; protocol/sql/row-decoder.ts reads whole QRYDTA rows. See README.md#2-codecs-srcprotocol-srctypes-srcencoding.
+// describe; protocol/sql/row-decoder.ts reads whole QRYDTA rows. See DEVELOPMENT.md#architecture.
 export { DRDA_TYPES, drdaTypeName } from './drda-types'
 export type { CharSet, DrdaType, FieldKind } from './drda-types'
 export { fieldDescriptor } from './layout'

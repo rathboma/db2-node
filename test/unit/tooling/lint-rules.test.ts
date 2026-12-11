@@ -2,7 +2,7 @@ import path from 'node:path'
 import { ESLint } from 'eslint'
 import { describe, expect, it } from 'vitest'
 
-// Checks that the README's file-size and layering rules are enforced by lint.
+// Checks that DEVELOPMENT.md's file-size and layering rules are enforced by lint.
 const root = path.resolve(import.meta.dirname, '../../..')
 const eslint = new ESLint({ cwd: root })
 

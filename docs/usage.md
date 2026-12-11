@@ -11,9 +11,11 @@ API reference (`pnpm docs:api` writes it to `docs/api/`).
 - [Prepared statements](#prepared-statements)
 - [Stored procedures and batches](#stored-procedures-and-batches)
 - [Transactions](#transactions)
+- [Connection pool](#connection-pool)
 - [Session settings](#session-settings)
 - [Errors](#errors)
 - [Closing](#closing)
+- [Db2 for z/OS and IBM i](#db2-for-zos-and-ibm-i)
 
 ## Connecting
 
@@ -40,18 +42,18 @@ const conn = await connect(
 
 Useful options (see `ConnectOptions` for all of them):
 
-| Option                                       | Default          |                                                                                                                         |
-| -------------------------------------------- | ---------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `ssl`                                        | `false`          | `true`, or Node TLS options (`ca`, `servername`, ...). String key `SECURITY=SSL`.                                       |
-| `securityMechanism`                          | `'auto'`         | `'USRIDPWD'` (clear text, use with TLS) or `'EUSRIDPWD'` (encrypted). `auto` encrypts on plain TCP.                     |
-| `encryptionAlgorithm`                        | `'auto'`         | Cipher for `EUSRIDPWD`: `'AES'` or `'DES'`. `auto` tries AES, then DES. String key `AUTHENTICATION=SERVER_ENCRYPT_AES`. |
-| `connectTimeout`                             | `30000`          | ms for the TCP/TLS connect, and again for the handshake.                                                                |
-| `signal`                                     |                  | An `AbortSignal` that cancels the connect.                                                                              |
-| `autocommit`                                 | `true`           | Commit after every statement.                                                                                           |
-| `isolation`                                  | `'CS'`           | `'UR'`, `'CS'`, `'RS'` or `'RR'`.                                                                                       |
-| `currentSchema`, `currentPath`, `clientInfo` |                  | Applied right after connecting.                                                                                         |
-| `types`                                      |                  | Type mapping for every query, see [below](#rows-columns-and-types).                                                     |
-| `trace`                                      | `DB2_NODE_TRACE` | Protocol trace: `true` (stderr) or a function that gets each line. Never shows the password.                            |
+| Option                                       | Default          |                                                                                                                                                |
+| -------------------------------------------- | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ssl`                                        | `false`          | `true`, or Node TLS options (`ca`, `servername`, ...). String key `SECURITY=SSL`.                                                              |
+| `securityMechanism`                          | `'auto'`         | `'USRIDPWD'` (clear text, use with TLS) or `'EUSRIDPWD'` (encrypted). `auto` encrypts on plain TCP when the server allows it, else clear text. |
+| `encryptionAlgorithm`                        | `'auto'`         | Cipher for `EUSRIDPWD`: `'AES'` or `'DES'`. `auto` tries AES, then DES. String key `AUTHENTICATION=SERVER_ENCRYPT_AES`.                        |
+| `connectTimeout`                             | `30000`          | ms for the TCP/TLS connect, and again for the handshake.                                                                                       |
+| `signal`                                     |                  | An `AbortSignal` that cancels the connect.                                                                                                     |
+| `autocommit`                                 | `true`           | Commit after every statement.                                                                                                                  |
+| `isolation`                                  | `'CS'`           | `'UR'`, `'CS'`, `'RS'` or `'RR'`.                                                                                                              |
+| `currentSchema`, `currentPath`, `clientInfo` |                  | Applied right after connecting.                                                                                                                |
+| `types`                                      |                  | Type mapping for every query, see [below](#rows-columns-and-types).                                                                            |
+| `trace`                                      | `DB2_NODE_TRACE` | Protocol trace: `true` (stderr) or a function that gets each line. Never shows the password.                                                   |
 
 ## Running SQL
 
@@ -339,6 +341,39 @@ await conn.execute('DELETE FROM app.items WHERE id = ?', [1])
 await conn.rollback() // or conn.commit()
 ```
 
+## Connection pool
+
+`createPool()` takes the same options as `connect()`, plus pool settings:
+
+```ts
+import { createPool } from 'db2-node'
+
+const pool = createPool(
+  { host: 'localhost', database: 'SAMPLE', user: 'db2inst1', password: 'secret' },
+  { max: 10 }, // also min, idleTimeout, acquireTimeout, validateAfter
+)
+
+// one-off statements borrow a connection and give it back
+const { rows } = await pool.query('SELECT * FROM app.items')
+await pool.execute('DELETE FROM app.items WHERE id = ?', [1])
+await pool.transaction(async (tx) => {
+  /* ... */
+})
+
+// or hold one connection for several statements
+await pool.use(async (conn) => {
+  const { rows } = await conn.query('SELECT id FROM app.items')
+  return conn.query('SELECT * FROM app.prices WHERE item_id = ?', [rows[0]?.ID])
+})
+
+await pool.close()
+```
+
+`acquire()` and `release(conn)` do the same by hand. Connections open on demand up to
+`max`. When a connection goes back to the pool it is reset: open cursors are closed,
+uncommitted work is rolled back, and autocommit, isolation and settings made through
+the driver are restored. A schema or path set with no value at connect time can't be put back, so that connection is closed instead (set `currentSchema` in the connect options if you need one). `SET` statements run as SQL text aren't tracked. A connection handle can't be used after it's released.
+
 ## Session settings
 
 ```ts
@@ -370,7 +405,7 @@ try {
 
 `code` is a category: `SYNTAX_ERROR`, `UNDEFINED_OBJECT`, `UNDEFINED_COLUMN`,
 `DUPLICATE_OBJECT`, `NOT_AUTHORIZED`, `DUPLICATE_KEY`, `CONSTRAINT_VIOLATION`,
-`DATA_ERROR`, `ROLLED_BACK`, `LOCK_TIMEOUT` or `SQL_ERROR`. DRDA sends no message text,
+`DATA_ERROR`, `ROLLED_BACK`, `LOCK_TIMEOUT`, `CANCELLED` or `SQL_ERROR`. DRDA sends no message text,
 so the message is built from the SQLCODE, SQLSTATE and tokens; with the connect
 option `serverMessages: true` (Db2 LUW) the driver asks the server for its text, at
 one extra round trip per error.
@@ -388,3 +423,31 @@ conn.onClose((error) => console.log('connection closed', error))
 await conn.close() // waits for running requests, then closes
 conn.closed // true
 ```
+
+## Db2 for z/OS and IBM i
+
+Connect the same way as to Db2 LUW. The port is usually 446, and `database` is the
+location name (z/OS) or relational database name (IBM i). No Db2 Connect licence is
+needed.
+
+The driver runs dynamic SQL in IBM's default CLI packages, which z/OS and IBM i don't
+ship. Someone with BIND authority binds them once from a Db2 client (`db2 bind
+@ddcsmvs.lst` for z/OS, `@ddcs400.lst` for IBM i). Without them the first statement
+fails with SQLCODE -805. If your site binds them into its own collection, set
+`packageCollection` (or `CURRENTPACKAGESET=...` in a connection string). On z/OS the
+driver uses the large packages (`SYSLH2xx`); set `largePackages: false` if only the
+small ones are bound.
+
+Differences to know about:
+
+- Columns in double-byte or mixed EBCDIC code pages (Japanese, Chinese, Korean host
+  CCSIDs) can't be read yet. Other columns in the same query are fine.
+- z/OS has no interrupt token, so `cancel()` closes the connection instead of just
+  stopping the statement.
+- On IBM i, tables in a library that isn't journaled refuse changes (SQL7008).
+  Schemas made with `CREATE SCHEMA` are journaled.
+- `serverMessages` works on Db2 LUW only.
+
+z/OS and IBM i support is tested against
+[db2-ibm-zos-dev-emulator](https://github.com/rathboma/db2-ibm-zos-dev-emulator), not
+yet against a real server.

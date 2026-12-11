@@ -1,4 +1,4 @@
-// Statements: running SQL on a session. See README.md#5-statements-srcstatement.
+// Statements: running SQL on a session. See DEVELOPMENT.md#architecture.
 export { executeImmediate } from './execute-immediate'
 export { commit, rollback } from './unit-of-work'
 export { executeResult, warningsOf } from './result'
