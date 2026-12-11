@@ -10,8 +10,8 @@ Electron apps such as [Beekeeper Studio](https://github.com/beekeeper-studio/bee
 > **Status:** early development. The driver connects and authenticates (plain,
 > TLS, clear-text or encrypted password), runs queries and statements with
 > parameters (`conn.query()`, `conn.execute()`, `conn.prepare()`), streams
-> rows through cursors, and runs transactions. Stored procedures and batches
-> come next. The work is tracked as GitHub issues: one parent issue per
+> rows through cursors, runs transactions, calls stored procedures and runs
+> batches. The work is tracked as GitHub issues: one parent issue per
 > work area (labelled `epic`) with a sub-issue for each task. See [Roadmap](#roadmap).
 
 ## Contents
@@ -352,8 +352,26 @@ A `Session` is one authenticated DRDA conversation on one socket.
   without result columns is then executed and `rowCount` is its row count.
   `execute(session, sql, values)` uses `EXCSQLIMM` without values and a
   prepared statement with them.
-- Procedure calls: `CALL` with IN/OUT/INOUT parameters and multiple result sets
-  (`RSLSETRM`, one `OPNQRYRM` per result set).
+- Procedure calls (`call.ts`): a prepared `CALL` runs as `EXCSQLSTT + SQLDTA`
+  with `OUTEXP` when a parameter is OUT or INOUT (SQLPARMMODE 4 or 2; IN is
+  1) and `MAXRSLCNT` X'FFFF' plus block options to get its result sets. The
+  reply is `RSLSETRM` (its `PKGSNLST` names each result set's package
+  section), then `SQLDTARD` (an `FDODSC` and an `FDODTA` row: SQLCA plus the
+  OUT values, decoded by `RowDecoder`) or an `SQLCARD`, then `SQLRSLRD`, then
+  for each result set `OPNQRYRM`, `SQLCINRD` (its columns: SQLDARD without
+  the SQLCA), `QRYDSC` and `QRYDTA`. Each result set is read through a
+  `Cursor` on its own section, then closed. Result-set cursors are not held
+  over a commit, so under autocommit `RDBCMM` is sent after they are read
+  (chained with the call when no result sets are asked for, as `execute()`
+  does). OUT values come back by parameter name.
+- Batches (`batch.ts`): `runBatch` chains `EXCSQLSTT + SQLDTA` once per row
+  (1000 rows or 4 MiB per round trip, plus `RDBCMM` under autocommit), and
+  reads each row's SQLCARD. A failed row does not stop the rest of its round
+  trip; after it, `Db2BatchError` carries each row's count and the errors.
+- Server message text (`server-message.ts`): with the `serverMessages`
+  connect option, a `Db2SqlError` from the public API gets the server's text
+  from `VALUES SYSPROC.SQLERRM('SQL204', tokens, delimiter, 'en_US', 1)`, the
+  same text the CLP prints, at one more round trip per error.
 - LOBs: small LOBs inline, large ones via `EXTDTA` / progressive streaming, exposed
   as `Buffer`/`string` or streams depending on options.
 
@@ -383,9 +401,16 @@ await conn.close()
 - `conn.execute(sql, values?)` runs a statement that returns no rows and
   commits it; `conn.query(sql, values?, { rowMode, types, blockSize })` reads
   every row; `conn.prepare(sql)` returns a `PreparedStatement` to run many
-  times (`execute`, `open` for a `Cursor`, `close`). `conn.stream()` and a
-  Node `Readable` come with #73, on top of `Cursor`. `Transaction` has the
-  same `execute` and `query`.
+  times (`execute`, `open` for a `Cursor`, `call`, `executeBatch`, `close`).
+  `conn.call(sql, values?)` calls a procedure and returns `outParameters`
+  (OUT and INOUT values by name), `resultSets` (each with `rows` and
+  `columns`), `rowCount` and `warnings`; `query()` on a `CALL` gives the
+  first result set as `rows` plus the same fields, and `execute()` gives the
+  OUT values without result sets. Values have one entry per marker; OUT
+  ones are ignored. `conn.executeBatch(sql, rows)` runs a statement once per
+  row of values and returns `rowCounts`. `conn.stream()` and a Node
+  `Readable` come with #73, on top of `Cursor`. `Transaction` has the same
+  `execute`, `query`, `call` and `executeBatch`.
 - Transactions (`client/transaction.ts`): `conn.transaction(fn, { isolation })`
   turns autocommit off, runs `fn(tx)`, commits when it resolves and rolls
   back when it throws, then restores autocommit and isolation. Statements run
@@ -413,8 +438,9 @@ await conn.close()
   `CONSTRAINT_VIOLATION` (other class 23), `DATA_ERROR` (class 22),
   `ROLLED_BACK` (40001), `LOCK_TIMEOUT` (57033), else `SQL_ERROR`. DRDA sends
   no message text, so the message is `SQL0204N SQLCODE=-204, SQLSTATE=42704.
-  Tokens: "S.T".`; the driver will optionally fetch the text with
-  `SYSPROC.SQLCAMESSAGE`, the way the CLI does (#63). DDM-level failures
+  Tokens: "S.T".`; with `serverMessages: true` the driver asks the server
+  for the text (`SYSPROC.SQLERRM`), which becomes the message and
+  `serverMessage`. DDM-level failures
   (`PRCCNVRM`, `SYNTAXRM`, `RDBNACRM`, ...) stay `Db2ReplyError`; an `SQLERRRM`,
   `ABNUOWRM` or `CMMRQSRM` that carries a negative SQLCODE becomes
   `Db2SqlError` with `reply` set.
@@ -463,6 +489,13 @@ one request chain. `CLSQRY` is byte for byte what IBM's CLP sends.
 
 Parameterised: `PRPSQLSTT`, `DSCSQLSTT` for input layout, then `EXCSQLSTT + SQLDTA`
 or `OPNQRY + SQLDTA`.
+
+Procedure: `PRPSQLSTT + SQLSTT + DSCSQLSTT`, then `EXCSQLSTT (OUTEXP,
+MAXRSLCNT) + SQLDTA → RSLSETRM, SQLDTARD | SQLCARD, SQLRSLRD, then per
+result set OPNQRYRM, SQLCINRD, QRYDSC, QRYDTA`; `CNTQRY` and `CLSQRY` for a
+result set name the section from `PKGSNLST`.
+
+Batch: `(EXCSQLSTT + SQLDTA) × n (+ RDBCMM)` in one chain, one SQLCARD per row.
 
 EXCSAT and ACCSEC go in one request chain, as do SECCHK and ACCRDB, so a
 connect is two round trips (three if the server refuses the first security

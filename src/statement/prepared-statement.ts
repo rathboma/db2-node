@@ -80,11 +80,13 @@ export class PreparedStatement {
       )
       const result = readDescription(session, prepared!, 'preparing SQL')
       const params = readDescription(session, described!, 'describing parameters')
+      // Db2 describes a CALL's parameters as its result columns: a CALL has none.
+      const call = looksLikeCall(sql) || params.columns.some(isOutput)
       return new PreparedStatement(
         session,
         section,
         sql,
-        result.columns,
+        call ? [] : result.columns,
         params.columns,
         result.sqlca,
       )
