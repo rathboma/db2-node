@@ -19,8 +19,8 @@ import type { RequestOptions, Session } from '../session'
 import { Cursor } from './cursor'
 import { readDescription } from './describe'
 import { blockOptions, checkQueryOptions } from './options'
-import type { DefaultQueryOptions, QueryOptions } from './options'
-import type { RowOf } from './rows'
+import type { ArrayRowOptions, ObjectRowOptions, QueryOptions } from './options'
+import type { ObjectRow } from './rows'
 import { executeResult, warningsOf } from './result'
 import type { ExecuteResult, SqlWarning } from './result'
 import { checkEndUnitOfWork, commitEntry } from './unit-of-work'
@@ -55,6 +55,7 @@ export class PreparedStatement {
     prepareSqlca: SqlCa | undefined,
   ) {
     this.warnings = warningsOf(prepareSqlca)
+    session.openStatements.add(this)
   }
 
   /**
@@ -132,12 +133,27 @@ export class PreparedStatement {
    * Open a cursor on the query (OPNQRY with the values as SQLDTA). With
    * autocommit on, the open is committed in the same round trip; the
    * cursor stays open, as the NULLID packages hold cursors over commits.
+   * Rows are objects, or arrays with `rowMode: 'array'`; `R` types them.
    */
-  async open<O extends QueryOptions = DefaultQueryOptions>(
-    values: readonly unknown[] = [],
-    options: O = {} as O,
-    afterClose: () => void = () => {},
-  ): Promise<Cursor<RowOf<O>>> {
+  open<R extends object = ObjectRow>(
+    values?: readonly unknown[],
+    options?: ObjectRowOptions,
+  ): Promise<Cursor<R>>
+  open<R extends unknown[] = unknown[]>(
+    values: readonly unknown[],
+    options: ArrayRowOptions,
+  ): Promise<Cursor<R>>
+  open(values?: readonly unknown[], options?: QueryOptions): Promise<Cursor>
+  open(values: readonly unknown[] = [], options: QueryOptions = {}): Promise<Cursor> {
+    return this.openCursor(values, options, () => {})
+  }
+
+  /** @internal open(), with `afterClose` run once the cursor is closed. */
+  async openCursor(
+    values: readonly unknown[],
+    options: QueryOptions,
+    afterClose: () => void,
+  ): Promise<Cursor> {
     this.checkOpen()
     checkQueryOptions(options)
     if (this.cursor && !this.cursor.done) {
@@ -157,7 +173,7 @@ export class PreparedStatement {
       Cursor.fromOpenReplies(this.session, target, this.columns, groups[0]!, options, afterClose),
     )
     this.cursor = cursor
-    return cursor as Cursor<RowOf<O>>
+    return cursor
   }
 
   /** Close any open cursor and give the section back. Safe to call twice. */
@@ -168,6 +184,7 @@ export class PreparedStatement {
       await this.cursor?.close()
     } finally {
       this.session.sections.release(this.section)
+      this.session.openStatements.delete(this)
     }
   }
 

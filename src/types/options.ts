@@ -43,7 +43,7 @@ export function checkTypeOptions(
     throw new TypeError(`${name} must be an object`)
   const out: Partial<Record<keyof TypeOptions, string>> = {}
   for (const [key, value] of Object.entries(options)) {
-    if (!(key in ALLOWED)) throw new TypeError(`${name}.${key} is not a type option`)
+    if (!Object.hasOwn(ALLOWED, key)) throw new TypeError(`${name}.${key} is not a type option`)
     if (value === undefined) continue
     const allowed = ALLOWED[key as keyof TypeOptions] as readonly unknown[]
     if (!allowed.includes(value))

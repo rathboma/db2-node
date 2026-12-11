@@ -2,14 +2,17 @@ import { Db2Error, Db2SqlError } from '../errors'
 import type { IsolationLevel, Session } from '../session'
 import { commit, execute, query, rollback } from '../statement'
 import type {
-  DefaultQueryOptions,
+  ArrayRowOptions,
   ExecuteResult,
+  ObjectRow,
+  ObjectRowOptions,
   QueryOptions,
   QueryResult,
-  RowOf,
 } from '../statement'
-import type { ExecuteOptions } from './connection'
 import { executeArgs } from './arguments'
+import type { QueryArgs, QueryArgsWith } from './arguments'
+import { cancellable } from './request-options'
+import type { ExecuteOptions } from './request-options'
 
 export interface TransactionOptions {
   /** Isolation for this transaction only; the connection's level is restored afterwards. */
@@ -46,28 +49,28 @@ export class Transaction {
   ): Promise<ExecuteResult> {
     return this.track(() => {
       const [values, options] = executeArgs(second, third)
-      return execute(this.session, sql, values, options)
+      return cancellable(options, (r) => execute(this.session, sql, values, r))
     })
   }
 
   /** Run an SQL statement in this transaction and read every row. */
-  query<O extends QueryOptions = DefaultQueryOptions>(
+  query<R extends object = ObjectRow>(
     sql: string,
-    options?: O,
-  ): Promise<QueryResult<RowOf<O>>>
-  query<O extends QueryOptions = DefaultQueryOptions>(
+    ...args: QueryArgs<ObjectRowOptions & ExecuteOptions>
+  ): Promise<QueryResult<R>>
+  query<R extends unknown[] = unknown[]>(
     sql: string,
-    values: readonly unknown[],
-    options?: O,
-  ): Promise<QueryResult<RowOf<O>>>
+    ...args: QueryArgsWith<ArrayRowOptions & ExecuteOptions>
+  ): Promise<QueryResult<R>>
+  query(sql: string, ...args: QueryArgs<QueryOptions & ExecuteOptions>): Promise<QueryResult>
   query(
     sql: string,
-    second?: readonly unknown[] | QueryOptions,
-    third?: QueryOptions,
+    second?: readonly unknown[] | (QueryOptions & ExecuteOptions),
+    third?: QueryOptions & ExecuteOptions,
   ): Promise<QueryResult> {
     return this.track(() => {
       const [values, options] = executeArgs(second, third)
-      return query(this.session, sql, values, options)
+      return cancellable(options, (r) => query(this.session, sql, values, { ...options, ...r }))
     })
   }
 

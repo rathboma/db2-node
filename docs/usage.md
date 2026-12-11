@@ -82,9 +82,10 @@ await conn.execute('UPDATE app.prices SET amount = ?', [
 ])
 ```
 
-Every method takes an `AbortSignal` (`{ signal }`) as its last option. Aborting a
-statement already sent closes the connection, because DRDA cannot match the reply
-any more; server-side cancellation comes later.
+Statement methods (`query`, `execute`, `prepare`, `cursor`, `stream`, `commit`, ...)
+take `signal` (an `AbortSignal`) and `timeout` (ms) options, and `conn.cancel()`
+cancels whatever is running. A cancelled statement fails with `code: 'CANCELLED'`
+and the connection stays usable where the server can interrupt it.
 
 ## Rows, columns and types
 
@@ -97,7 +98,16 @@ const a = await conn.query('SELECT 1 AS N FROM SYSIBM.SYSDUMMY1')
 a.rows[0].N // rows: Record<string, unknown>[]
 const b = await conn.query('VALUES (1, 2)', [], { rowMode: 'array' })
 b.rows[0][1] // rows: unknown[][]
+
+interface Item {
+  ID: number
+  NAME: string | null
+}
+const c = await conn.query<Item>('SELECT id, name FROM app.items')
+c.rows[0].NAME // rows: Item[] (your claim; the driver does not check it)
 ```
+
+`cursor()`, `stream()` and `PreparedStatement.open()` take the same type argument.
 
 `columns` describes each result column: `name`, `typeName` (SYSCAT spelling, e.g.
 `VARCHAR`, `TIMESTAMP`, `CHAR FOR BIT DATA`), `nullable`, `length`, `precision`,
@@ -146,8 +156,11 @@ import { pipeline } from 'node:stream/promises'
 await pipeline(conn.stream('SELECT * FROM app.items'), toCsv(), createWriteStream('items.csv'))
 ```
 
-The query starts on the first read. Errors arrive as the stream's `'error'` (or the
-loop's exception), after the rows fetched before them. `stream.columns` is set and a
+The query starts on the first read. Every error, bad arguments included, arrives as
+the stream's `'error'` (or the loop's exception), after the rows fetched before it.
+To stop a stream, `break` or `stream.destroy()`: the cursor is closed and the
+connection stays in step. A `signal` or `timeout` cancels the query on the server
+instead, which suits a GUI's Cancel button for a query still running. `stream.columns` is set and a
 `'columns'` event emitted before the first row.
 
 `cursor()` gives the same rows without Node streams, with `columns` known as soon as
@@ -227,7 +240,9 @@ await conn.setClientInfo({ application: 'billing', user: 'alice' })
 
 ## Errors
 
-Every error the driver throws is a `Db2Error`. SQL failures are `Db2SqlError`:
+Errors from the server and the connection are `Db2Error`s; bad arguments and options
+throw `TypeError` or `RangeError` before anything is sent. SQL failures are
+`Db2SqlError`:
 
 ```ts
 import { Db2SqlError } from 'db2-node'
@@ -251,7 +266,8 @@ so the message is built from the SQLCODE, SQLSTATE and tokens.
 Other errors: `Db2ConnectionError` (network, TLS, timeouts; `code` such as
 `CONNECT_TIMEOUT`), `Db2AuthenticationError` (bad credentials, expired password),
 `Db2ReplyError` and `Db2ProtocolError` (the server refused or sent something
-unexpected). Positive SQLCODEs are not errors: they are in `warnings`.
+unexpected), `Db2CancelledError` (cancelled before the server saw the statement, or
+timed out; `code: 'CANCELLED'`). Positive SQLCODEs are not errors: they are in `warnings`.
 
 ## Closing
 

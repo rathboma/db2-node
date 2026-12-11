@@ -15,8 +15,11 @@ export interface QueryOptions extends RequestOptions {
   prefetchBlocks?: number
 }
 
-/** Options type used when none are given: rows are objects. */
-export type DefaultQueryOptions = { rowMode?: 'object' }
+/** Query options that give object rows (the default). */
+export type ObjectRowOptions = QueryOptions & { rowMode?: 'object' }
+
+/** Query options that give array rows. */
+export type ArrayRowOptions = QueryOptions & { rowMode: 'array' }
 
 export const DEFAULT_BLOCK_SIZE = 256 * 1024
 

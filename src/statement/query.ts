@@ -17,7 +17,7 @@ import type { ResultRow } from './rows'
 import { commitEntry } from './unit-of-work'
 
 /** Everything a statement returned: rows and columns for a query, a row count otherwise. */
-export interface QueryResult<T extends ResultRow = ResultRow> {
+export interface QueryResult<T = ResultRow> {
   rows: T[]
   /** Result columns; empty for statements that return no rows. */
   columns: ColumnDescriptor[]
@@ -59,7 +59,7 @@ export async function openCursor(
       return { cursor: undefined, result, warnings: stmt.warnings }
     }
     // The statement (and its section) goes when the cursor closes.
-    const cursor = await stmt.open(values, options, () => void stmt.close().catch(() => {}))
+    const cursor = await stmt.openCursor(values, options, () => void stmt.close().catch(() => {}))
     return { cursor, warnings: stmt.warnings }
   } catch (err) {
     await stmt.close().catch(() => {})
@@ -86,7 +86,7 @@ export async function openQuery(
     if (!stmt.isQuery)
       throw new Db2Error('the statement returns no rows: use execute() or query() to run it')
     // The statement (and its section) goes when the cursor closes.
-    const cursor = await stmt.open(values, options, () => void stmt.close().catch(() => {}))
+    const cursor = await stmt.openCursor(values, options, () => void stmt.close().catch(() => {}))
     cursor.warnings.unshift(...stmt.warnings)
     return cursor
   } catch (err) {

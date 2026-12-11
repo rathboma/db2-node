@@ -9,7 +9,6 @@ import type {
   QueryOptions,
   QueryResult,
   ResultRow,
-  RowOf,
 } from '../../../src'
 
 /** A cursor that hands out `blocks` one per nextRows() and records calls. */
@@ -77,7 +76,7 @@ describe('RowStream', () => {
   it('fetches only as fast as a slow consumer reads', async () => {
     const blocks = Array.from({ length: 50 }, (_, b) => rowsOf(b * 4, 4))
     const { cursor, fetched } = fakeCursor(blocks)
-    const stream = new RowStream(async () => cursor, { highWaterMark: 4 })
+    const stream = new RowStream(async () => cursor)
     let seen = 0
     let maxAhead = 0
     await pipeline(
@@ -93,8 +92,8 @@ describe('RowStream', () => {
       }),
     )
     expect(seen).toBe(200)
-    // Buffered rows: the stream's 4, the writer's 1, plus one block in flight.
-    expect(maxAhead).toBeLessThanOrEqual(12)
+    // Buffered rows: the stream's 16, the writer's 1, plus one block in flight.
+    expect(maxAhead).toBeLessThanOrEqual(24)
   })
 
   it('reports an open error as the loop exception', async () => {
@@ -143,41 +142,56 @@ describe('RowStream', () => {
 })
 
 describe('row types', () => {
-  it('maps query options to a row type', () => {
-    expectTypeOf<RowOf<{ blockSize: number }>>().toEqualTypeOf<ObjectRow>()
-    expectTypeOf<RowOf<{ rowMode?: 'object' }>>().toEqualTypeOf<ObjectRow>()
-    expectTypeOf<RowOf<{ rowMode: 'array'; blockSize: 1 }>>().toEqualTypeOf<unknown[]>()
-    expectTypeOf<RowOf<QueryOptions>>().toEqualTypeOf<ResultRow>()
-    expectTypeOf<RowOf<object>>().toEqualTypeOf<ObjectRow>()
-  })
+  // Typing only: these functions are never called.
+  const conn = {} as Connection
+  const later = <T>(f: () => T) => f
 
-  it('follows rowMode', () => {
-    const conn = {} as Connection
-    type Rows<P> = P extends Promise<QueryResult<infer R>> ? R : never
-    expectTypeOf<Rows<ReturnType<typeof conn.query<{ rowMode: 'array' }>>>>().toEqualTypeOf<
-      unknown[]
-    >()
-    // Typing only: these calls are never made.
-    const asType = <T>(f: () => T) => f
-    expectTypeOf(asType(() => conn.query('SELECT 1'))).returns.resolves.toHaveProperty('rows')
-    expectTypeOf(
-      asType(() => conn.query('SELECT 1', [1], { rowMode: 'array' })),
-    ).returns.resolves.toEqualTypeOf<QueryResult<unknown[]>>()
-    expectTypeOf(asType(() => conn.query('SELECT 1'))).returns.resolves.toEqualTypeOf<
+  it('gives object rows by default and array rows with rowMode: array', () => {
+    expectTypeOf(later(() => conn.query('SELECT 1'))).returns.resolves.toEqualTypeOf<
       QueryResult<ObjectRow>
     >()
+    expectTypeOf(
+      later(() => conn.query('SELECT 1', [1], { blockSize: 1024 })),
+    ).returns.resolves.toEqualTypeOf<QueryResult<ObjectRow>>()
+    expectTypeOf(
+      later(() => conn.query('SELECT 1', [1], { rowMode: 'array' })),
+    ).returns.resolves.toEqualTypeOf<QueryResult<unknown[]>>()
+    expectTypeOf(
+      later(() => conn.query('SELECT 1', { rowMode: 'array' })),
+    ).returns.resolves.toEqualTypeOf<QueryResult<unknown[]>>()
     const runtime: QueryOptions = {}
-    expectTypeOf(asType(() => conn.query('SELECT 1', runtime))).returns.resolves.toEqualTypeOf<
-      QueryResult<ObjectRow | unknown[]>
+    expectTypeOf(later(() => conn.query('SELECT 1', runtime))).returns.resolves.toEqualTypeOf<
+      QueryResult<ResultRow>
     >()
-    expectTypeOf(asType(() => conn.stream('SELECT 1', { rowMode: 'array' }))).returns.toEqualTypeOf<
+    expectTypeOf(later(() => conn.stream('SELECT 1', { rowMode: 'array' }))).returns.toEqualTypeOf<
       RowStream<unknown[]>
     >()
-    expectTypeOf(
-      asType(() => conn.stream('SELECT 1', [], { blockSize: 1024 })),
-    ).returns.toEqualTypeOf<RowStream<ObjectRow>>()
-    expectTypeOf(asType(() => conn.cursor('SELECT 1'))).returns.resolves.toEqualTypeOf<
+    expectTypeOf(later(() => conn.cursor('SELECT 1'))).returns.resolves.toEqualTypeOf<
       Cursor<ObjectRow>
     >()
   })
+
+  it('lets callers name their row type', () => {
+    interface Item {
+      ID: number
+      NAME: string | null
+    }
+    expectTypeOf(
+      later(() => conn.query<Item>('SELECT ID, NAME FROM T')),
+    ).returns.resolves.toEqualTypeOf<QueryResult<Item>>()
+    expectTypeOf(
+      later(() => conn.cursor<[number, string]>('SELECT 1, 2', [], { rowMode: 'array' })),
+    ).returns.resolves.toEqualTypeOf<Cursor<[number, string]>>()
+  })
+
+  it('checks option names', () => {
+    // @ts-expect-error a misspelt option is a type error
+    later(() => conn.query('SELECT 1', [], { rowmode: 'array' }))
+    // @ts-expect-error array rows cannot be typed as objects
+    later(() => conn.query<Item2>('SELECT 1', [], { rowMode: 'array' }))
+  })
 })
+
+interface Item2 {
+  ID: number
+}

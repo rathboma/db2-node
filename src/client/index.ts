@@ -1,8 +1,10 @@
 // Public API: connections. See README.md#6-public-api-srcclient-srcindexts.
 export { Connection } from './connection'
-export type { ExecuteOptions } from './connection'
 export { connect } from './connect'
+export type { ExecuteOptions } from './request-options'
+export type { QueryArgs, QueryArgsWith } from './arguments'
 export { RowStream } from './stream'
-export type { StreamOptions } from './stream'
 export { Transaction } from './transaction'
 export type { TransactionOptions } from './transaction'
+export { Pool, createPool } from './pool'
+export type { AcquireOptions, PoolOptions, PoolStats } from './pool-options'

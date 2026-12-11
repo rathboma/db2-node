@@ -41,7 +41,7 @@ const QUERY_ENDS = new Set<number>([CP.ENDQRYRM, CP.ABNUOWRM, CP.QRYNOPRM])
  * section is given back once the cursor is closed on the server (or the
  * session is gone).
  */
-export class Cursor<T extends ResultRow = ResultRow> implements AsyncIterable<T> {
+export class Cursor<T = ResultRow> implements AsyncIterable<T> {
   /** Warnings from opening and fetching (positive SQLCODEs). */
   readonly warnings: SqlWarning[] = []
   private readonly shape: (row: Row) => T
@@ -71,6 +71,7 @@ export class Cursor<T extends ResultRow = ResultRow> implements AsyncIterable<T>
   ) {
     this.shape = rowShaper(columns, options.rowMode) as (row: Row) => T
     this.blocks = blockOptions(options)
+    session.openStatements.add(this)
   }
 
   /**
@@ -207,6 +208,7 @@ export class Cursor<T extends ResultRow = ResultRow> implements AsyncIterable<T>
       if (alive && this.opened && this.serverOpen) await this.closeOnServer()
       else if (alive && this.uncommittedFetch && this.session.autocommit) await this.commit()
     } finally {
+      this.session.openStatements.delete(this)
       this.onClose()
     }
   }

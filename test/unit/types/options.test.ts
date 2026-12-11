@@ -25,6 +25,8 @@ describe('type options', () => {
     expect(() => checkTypeOptions({ decimals: 'number' } as never)).toThrow(
       /types.decimals is not a type option/,
     )
+    expect(() => checkTypeOptions({ toString: 'x' } as never)).toThrow(/not a type option/)
+    expect(() => checkTypeOptions({ constructor: undefined } as never)).toThrow(/not a type option/)
     expect(() => checkTypeOptions('string' as never)).toThrow(TypeError)
     expect(() => checkTypeOptions(null as never)).toThrow(TypeError)
     expect(checkTypeOptions(undefined)).toEqual({})
