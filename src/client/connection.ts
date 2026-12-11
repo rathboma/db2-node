@@ -2,8 +2,16 @@ import { readFile } from 'node:fs/promises'
 import { Db2ConnectionError, Db2Error } from '../errors'
 import { checkIsolation, openSession, parseConnectionString } from '../session'
 import type { ClientInfo, ConnectOptions, IsolationLevel, ServerProfile, Session } from '../session'
-import { commit, executeImmediate, rollback, setSpecialRegisters } from '../statement'
-import type { ExecuteResult } from '../statement'
+import {
+  PreparedStatement,
+  commit,
+  execute,
+  query,
+  rollback,
+  setSpecialRegisters,
+} from '../statement'
+import type { ExecuteResult, QueryOptions, QueryResult } from '../statement'
+import { executeArgs } from './arguments'
 import { cancellable } from './request-options'
 import type { ExecuteOptions } from './request-options'
 import { runTransaction } from './transaction'
@@ -59,11 +67,50 @@ export class Connection {
 
   /**
    * Run an SQL statement that returns no rows (DDL, INSERT, UPDATE, DELETE,
-   * SET, ...) and commit it. Resolves with the number of rows changed and
-   * any warnings; rejects with Db2SqlError if the statement fails.
+   * SET, ...) and commit it. `values` fill `?` parameter markers. Resolves
+   * with the number of rows changed and any warnings; rejects with
+   * Db2SqlError if the statement fails.
    */
-  async execute(sql: string, options: ExecuteOptions = {}): Promise<ExecuteResult> {
-    return await cancellable(options, (r) => executeImmediate(sessionOf(this), sql, r))
+  execute(sql: string, options?: ExecuteOptions): Promise<ExecuteResult>
+  execute(sql: string, values: readonly unknown[], options?: ExecuteOptions): Promise<ExecuteResult>
+  async execute(
+    sql: string,
+    second?: readonly unknown[] | ExecuteOptions,
+    third?: ExecuteOptions,
+  ): Promise<ExecuteResult> {
+    const [values, options] = executeArgs(second, third)
+    return await cancellable(options, (r) => execute(sessionOf(this), sql, values, r))
+  }
+
+  /**
+   * Run an SQL statement and read every row. `values` fill `?` parameter
+   * markers. Rows are objects keyed by column name (or arrays with
+   * `rowMode: 'array'`); `columns` describes them. A statement that returns
+   * no rows is run too, and `rowCount` says how many rows it changed.
+   */
+  query(sql: string, options?: QueryOptions & ExecuteOptions): Promise<QueryResult>
+  query(
+    sql: string,
+    values: readonly unknown[],
+    options?: QueryOptions & ExecuteOptions,
+  ): Promise<QueryResult>
+  async query(
+    sql: string,
+    second?: readonly unknown[] | (QueryOptions & ExecuteOptions),
+    third?: QueryOptions & ExecuteOptions,
+  ): Promise<QueryResult> {
+    const [values, options] = executeArgs(second, third)
+    return await cancellable(options, (r) =>
+      query(sessionOf(this), sql, values, { ...options, ...r }),
+    )
+  }
+
+  /**
+   * Prepare a statement to run many times with different values. It holds
+   * a package section on the server until `close()`.
+   */
+  async prepare(sql: string, options: ExecuteOptions = {}): Promise<PreparedStatement> {
+    return await cancellable(options, (r) => PreparedStatement.prepare(sessionOf(this), sql, r))
   }
 
   /**

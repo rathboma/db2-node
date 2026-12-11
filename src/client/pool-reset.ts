@@ -26,7 +26,8 @@ const isOpen = (session: Session) => session.state !== 'closed' && session.state
 
 /**
  * Make a released session safe for the next caller: wait for its requests
- * (at most `timeout` ms, then drop it), roll back any open unit of work
+ * (at most `timeout` ms, then drop it), close the prepared statements and
+ * cursors it left open, roll back any open unit of work
  * (reads hold locks too), and put autocommit, isolation and the special
  * registers the driver set back to the baseline. Resolves false when the
  * session should be dropped instead: it is closed, a transaction() still
@@ -47,6 +48,9 @@ export async function resetSession(
     const reset = (async () => {
       await session.whenIdle()
       if (!isOpen(session) || transactionRunning()) return false
+      // Statements and cursors the caller left open would keep their sections.
+      for (const resource of [...session.openStatements]) await resource.close()
+      if (session.sections.inUse > 0) return false
       if (!session.autocommit || session.transaction.uncommittedUpdates) await rollback(session)
       session.autocommit = baseline.autocommit
       session.isolation = baseline.isolation

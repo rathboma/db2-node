@@ -41,6 +41,11 @@ export interface CloseOptions {
   timeout?: number
 }
 
+/** Something that holds a package section on the server until closed. */
+export interface SessionResource {
+  close(): Promise<void>
+}
+
 /** Special registers set through the driver. */
 export interface SessionRegisters {
   schema?: string
@@ -77,6 +82,11 @@ export class Session {
    * SQL text are not tracked.
    */
   readonly registers: SessionRegisters = {}
+  /**
+   * Prepared statements and cursors that are open on this session. They add
+   * and remove themselves, so a pool can close what a caller left open.
+   */
+  readonly openStatements = new Set<SessionResource>()
   /**
    * After a cancel, how long (ms) the server may take to confirm the
    * interrupt, and then again to send the interrupted request's replies,

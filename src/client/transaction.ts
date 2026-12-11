@@ -1,7 +1,8 @@
 import { Db2Error, Db2SqlError } from '../errors'
 import type { IsolationLevel, Session } from '../session'
-import { commit, executeImmediate, rollback } from '../statement'
-import type { ExecuteResult } from '../statement'
+import { commit, execute, query, rollback } from '../statement'
+import type { ExecuteResult, QueryOptions, QueryResult } from '../statement'
+import { executeArgs } from './arguments'
 import { cancellable } from './request-options'
 import type { ExecuteOptions } from './request-options'
 
@@ -31,18 +32,49 @@ export class Transaction {
   ) {}
 
   /** Run an SQL statement that returns no rows, in this transaction. */
-  execute(sql: string, options: ExecuteOptions = {}): Promise<ExecuteResult> {
+  execute(sql: string, options?: ExecuteOptions): Promise<ExecuteResult>
+  execute(sql: string, values: readonly unknown[], options?: ExecuteOptions): Promise<ExecuteResult>
+  execute(
+    sql: string,
+    second?: readonly unknown[] | ExecuteOptions,
+    third?: ExecuteOptions,
+  ): Promise<ExecuteResult> {
+    return this.track(() => {
+      const [values, options] = executeArgs(second, third)
+      return cancellable(options, (r) => execute(this.session, sql, values, r))
+    })
+  }
+
+  /** Run an SQL statement in this transaction and read every row. */
+  query(sql: string, options?: QueryOptions & ExecuteOptions): Promise<QueryResult>
+  query(
+    sql: string,
+    values: readonly unknown[],
+    options?: QueryOptions & ExecuteOptions,
+  ): Promise<QueryResult>
+  query(
+    sql: string,
+    second?: readonly unknown[] | (QueryOptions & ExecuteOptions),
+    third?: QueryOptions & ExecuteOptions,
+  ): Promise<QueryResult> {
+    return this.track(() => {
+      const [values, options] = executeArgs(second, third)
+      return cancellable(options, (r) => query(this.session, sql, values, { ...options, ...r }))
+    })
+  }
+
+  private track<T>(run: () => Promise<T>): Promise<T> {
+    let running: Promise<T>
     try {
       this.checkUsable()
+      running = run()
     } catch (err) {
       return Promise.reject(err)
     }
-    const running = cancellable(options, (r) => executeImmediate(this.session, sql, r)).catch(
-      (err: unknown) => {
-        if (err instanceof Db2SqlError && err.sqlstate.startsWith('40')) this.serverRollback ??= err
-        throw err
-      },
-    )
+    running = running.catch((err: unknown) => {
+      if (err instanceof Db2SqlError && err.sqlstate.startsWith('40')) this.serverRollback ??= err
+      throw err
+    })
     const tracked = running.finally(() => this.inFlight.delete(tracked))
     tracked.catch(() => {})
     this.inFlight.add(tracked)

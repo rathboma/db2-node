@@ -1,11 +1,32 @@
 import type { Codec } from '../../encoding'
 import { Db2ProtocolError } from '../../errors'
+import type { Db2Error } from '../../errors'
 import { CP } from '../ddm'
 import type { DdmObject } from '../ddm'
 import { parseSqlcard } from '../sql'
 import type { SqlcardOptions } from '../sql'
 import { replyError } from './reply-errors'
 import { Severity, parseReplyMessage, replyName } from './reply-message'
+
+/**
+ * The error the server reported in one request's replies: the first reply
+ * message with severity ERROR or worse, with the first SQLCARD after it.
+ * Undefined when nothing failed.
+ */
+export function replyFailure(
+  replies: readonly DdmObject[],
+  options: ExpectReplyOptions,
+): Db2Error | undefined {
+  const at = replies.findIndex(
+    (o) =>
+      isReplyMessage(o.codePoint) &&
+      (parseReplyMessage(o, options.codec).svrcod ?? 0) >= Severity.ERROR,
+  )
+  if (at < 0) return undefined
+  const card = replies.slice(at).find((o) => o.codePoint === CP.SQLCARD)
+  const sqlca = card ? parseSqlcard(card.data, options.sqlcard) : undefined
+  return replyError(parseReplyMessage(replies[at]!, options.codec), options.context, sqlca)
+}
 
 /** Every DDM code point the server uses for a reply message (`*RM`). */
 function isReplyMessage(cp: number): boolean {
@@ -31,18 +52,10 @@ export function expectReply(
   codePoint: number,
   options: ExpectReplyOptions,
 ): DdmObject {
-  const failure = replies.find(
-    (o) =>
-      isReplyMessage(o.codePoint) &&
-      (parseReplyMessage(o, options.codec).svrcod ?? 0) >= Severity.ERROR,
-  )
+  const failure = replyFailure(replies, options)
+  if (failure) throw failure
   const found = replies.find((o) => o.codePoint === codePoint)
-  if (found && failure === undefined) return found
-  if (failure) {
-    const card = replies.find((o) => o.codePoint === CP.SQLCARD)
-    const sqlca = card ? parseSqlcard(card.data, options.sqlcard) : undefined
-    throw replyError(parseReplyMessage(failure, options.codec), options.context, sqlca)
-  }
+  if (found) return found
   const got = replies.map((o) => replyName(o.codePoint)).join(', ') || 'nothing'
   throw new Db2ProtocolError(`${options.context}: expected ${replyName(codePoint)}, got ${got}`)
 }

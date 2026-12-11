@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import { Db2Error, connect, createPool } from '../../src'
 import type { ConnectOptions, Connection, Pool } from '../../src'
+import { sessionOf } from '../../src/client/connection'
 import { describeWithProfile, getDb2Server, suiteSchemaName } from './harness/server'
 
 // The connection pool against a real Db2 (#69): reuse, reset on release, and
@@ -74,6 +75,21 @@ describeWithProfile('default')('connection pool', () => {
     expect(await count(`WHO = 'left open'`)).toBe(0)
     await p.transaction((tx) => tx.execute(`INSERT INTO ${table()} VALUES (101, 'pool tx')`))
     expect(await count(`WHO = 'pool tx'`)).toBe(1)
+  })
+
+  it('closes prepared statements and cursors a caller left open', async () => {
+    const p = pool({}, { max: 1 })
+    const first = await p.acquire()
+    const stmt = await first.prepare(`INSERT INTO ${table()} VALUES (?, 'prepared')`)
+    const cursor = await first.prepare(`SELECT ID FROM ${table()}`)
+    await cursor.open([])
+    p.release(first)
+    const next = await p.acquire()
+    expect(sessionOf(next).sections.inUse).toBe(0)
+    expect(sessionOf(next).openStatements.size).toBe(0)
+    await expect(stmt.execute([1])).rejects.toThrow(/closed/)
+    expect((await next.query(`SELECT COUNT(*) AS N FROM ${table()}`)).rows).toHaveLength(1)
+    p.release(next)
   })
 
   it('closes a connection whose schema cannot be put back, and opens another', async () => {

@@ -8,10 +8,10 @@ no clidriver download, so it installs anywhere Node runs and bundles cleanly int
 Electron apps such as [Beekeeper Studio](https://github.com/beekeeper-studio/beekeeper-studio).
 
 > **Status:** early development. The driver connects and authenticates (plain,
-> TLS, clear-text or encrypted password) and runs statements without result
-> sets (`conn.execute()`). The codecs for every column and parameter type are
-> done (SQLDARD, FD:OCA, row decoding, SQLDTA); the query API on top of them
-> comes next. The work is tracked as GitHub issues: one parent issue per
+> TLS, clear-text or encrypted password), runs queries and statements with
+> parameters (`conn.query()`, `conn.execute()`, `conn.prepare()`), streams
+> rows through cursors, and runs transactions. Stored procedures and batches
+> come next. The work is tracked as GitHub issues: one parent issue per
 > work area (labelled `epic`) with a sub-issue for each task. See [Roadmap](#roadmap).
 
 ## Contents
@@ -272,7 +272,9 @@ A `Session` is one authenticated DRDA conversation on one socket.
   deadlock or lock timeout) clear it and count in `endedUnitsOfWork`.
   `whenIdle()` resolves once the requests queued so far have finished.
   `session.registers` holds the special registers last set through the
-  driver, for a pool to restore. Reads open a unit of work without either, so it
+  driver, and `session.openStatements` the prepared statements and cursors
+  still open (they add and remove themselves), for a pool to restore and
+  close. Reads open a unit of work without either, so it
   says whether a rollback would lose changes, not whether locks are held.
   Statements read `autocommit` when they are called, so changing it affects
   later calls, not ones already queued.
@@ -310,11 +312,42 @@ A `Session` is one authenticated DRDA conversation on one socket.
   exact (case-sensitive). Db2 answers a `SET` it cannot apply with +799
   (ignored) instead of an error; the driver throws `Db2SqlError` for it.
 
-- `Statement`: prepare, describe, bind and execute. Holds its section and the
-  described input/output layouts.
-- `Cursor`: `OPNQRY`/`CNTQRY`/`CLSQRY` with a configurable query block size and
-  row prefetch. Exposed as an async iterator and a Node `Readable` for backpressure.
-- `ResultSet`: rows plus column metadata, update count and warnings.
+- `PreparedStatement` (`prepared-statement.ts`): `prepare()` takes a section
+  and sends `PRPSQLSTT + SQLSTT + DSCSQLSTT` in one round trip, asking for
+  extended SQLDAs (TYPSQLDA 4 and 5), so `columns` and `parameters` carry
+  schema, table and base column. `execute(values)` sends `EXCSQLSTT + SQLDTA
+  (+ EXTDTA)`, `open(values)` sends `OPNQRY + SQLDTA` and returns a `Cursor`;
+  with autocommit on, `RDBCMM` goes in the same chain (the NULLID `SYSSH`
+  packages hold cursors over commits, so the cursor stays open). One open
+  cursor per statement; `close()` closes it and gives the section back.
+  Values are encoded against the described parameter types.
+- `Cursor` (`cursor.ts`): reads `OPNQRYRM`, `QRYDSC`, `QRYDTA`, `EXTDTA`,
+  `ENDQRYRM` and SQLCARDs through the data types' `RowDecoder`. It fetches
+  (`CNTQRY` with `RTNEXTALL`) only when the rows already fetched are read,
+  so memory is bounded by the block size (`blockSize`, QRYBLKSZ, default 256
+  KiB; `prefetchBlocks`, MAXBLKEXT, default 0). `next()`, `nextRows()` (a
+  block at a time) and `for await`; leaving a loop or `close()` sends
+  `CLSQRY` (plus `RDBCMM` under autocommit) unless the server already
+  closed it (`ENDQRYRM` with QRYCLSIMP, `ABNUOWRM`). A row SQLCA +100 ends
+  the rows but leaves the cursor open on the server, as IBM clients see when
+  they do not ask for implicit close. A fetch that fails comes back as
+  `ENDQRYRM` with SVRCOD 8 and the SQLCA (e.g. -801) after the good rows:
+  those rows are returned first, then `Db2SqlError` is thrown and the cursor
+  closed. Calls on one cursor are serialised. `CLSQRY` never takes the
+  caller's abort signal, so a section is only reused once its cursor is
+  closed. Under autocommit the open is committed with `OPNQRY`; if `CNTQRY`
+  ran after that, closing commits again (chained with `CLSQRY`, or alone
+  when the server already closed the cursor), so reads hold no locks after
+  the query. Rows are objects by column name (`rowMode: 'object'`, later
+  duplicate names win) or arrays (`rowMode: 'array'`).
+- `query(session, sql, values)` (`query.ts`) reads every row into a
+  `QueryResult` (`rows`, `columns`, `rowCount`, `warnings`). Without values,
+  a statement that starts with `SELECT`, `WITH` or `VALUES` goes as
+  `PRPSQLSTT + SQLSTT + OPNQRY (+ RDBCMM)`: one round trip. Anything else is
+  prepared first, so `OPNQRY` is never sent for a non-query; a statement
+  without result columns is then executed and `rowCount` is its row count.
+  `execute(session, sql, values)` uses `EXCSQLIMM` without values and a
+  prepared statement with them.
 - Procedure calls: `CALL` with IN/OUT/INOUT parameters and multiple result sets
   (`RSLSETRM`, one `OPNQRYRM` per result set).
 - LOBs: small LOBs inline, large ones via `EXTDTA` / progressive streaming, exposed
@@ -343,7 +376,12 @@ await conn.close()
   `string` to avoid precision loss, with options for `bigint`/`number`; dates and
   timestamps default to strings (Db2 timestamps have up to 12 fractional digits),
   with an option for `Date`.
-- `conn.execute(sql)` runs a statement that returns no rows and commits it.
+- `conn.execute(sql, values?)` runs a statement that returns no rows and
+  commits it; `conn.query(sql, values?, { rowMode, types, blockSize })` reads
+  every row; `conn.prepare(sql)` returns a `PreparedStatement` to run many
+  times (`execute`, `open` for a `Cursor`, `close`). `conn.stream()` and a
+  Node `Readable` come with #73, on top of `Cursor`. `Transaction` has the
+  same `execute` and `query`.
 - Transactions (`client/transaction.ts`): `conn.transaction(fn, { isolation })`
   turns autocommit off, runs `fn(tx)`, commits when it resolves and rolls
   back when it throws, then restores autocommit and isolation. Statements run
@@ -395,7 +433,9 @@ await conn.close()
   still gives queued callers a try of their own. `close()` rejects waiters
   and resolves once idle connections and ones being opened or reset are
   closed. Release resets the connection in the background (at most 30 s,
-  then it is dropped): it waits for its requests, rolls back an
+  then it is dropped): it waits for its requests, closes the prepared
+  statements and cursors left open (dropping the connection if a section
+  is still in use), rolls back an
   open unit of work, and restores autocommit, isolation and the special
   registers the driver set (`session.registers`) to their state at connect;
   a schema or path set without a connect-time value, a running
@@ -440,8 +480,10 @@ SQLERRMC tokens are separated by X'FF'. The SQLDIAGGRP after it is null
 unless the client asks for diagnostics (DIAGLVL), which the driver does not;
 its statement part is read, condition rows are refused.
 
-Query with results: `PRPSQLSTT (+SQLATTR) → SQLDARD`, `OPNQRY → OPNQRYRM, QRYDSC,
-QRYDTA...`, then `CNTQRY → QRYDTA` until `ENDQRYRM`, then `CLSQRY` if not already closed.
+Query with results: `PRPSQLSTT + SQLSTT → SQLDARD`, `OPNQRY → OPNQRYRM, QRYDSC,
+QRYDTA...` (or `OPNQFLRM, SQLCARD` when it fails), then `CNTQRY → QRYDTA` until
+`ENDQRYRM`, then `CLSQRY` if not already closed. All of the first part goes in
+one request chain. `CLSQRY` is byte for byte what IBM's CLP sends.
 
 Parameterised: `PRPSQLSTT`, `DSCSQLSTT` for input layout, then `EXCSQLSTT + SQLDTA`
 or `OPNQRY + SQLDTA`.
