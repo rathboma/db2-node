@@ -3,6 +3,7 @@ import {
   DDM_DEFAULT_CCSID,
   UNICODEMGR_REQUEST_LEVEL,
   ddmCodec,
+  guessDdmCcsid,
   negotiatedDdmCcsid,
 } from '../../../src/encoding'
 
@@ -25,5 +26,11 @@ describe('DDM character data CCSID', () => {
     expect(ddmCodec().encode('TESTDB')).toEqualBytes(
       Buffer.from([0xe3, 0xc5, 0xe2, 0xe3, 0xc4, 0xc2]),
     )
+  })
+
+  it('guesses EBCDIC or UTF-8 for EXCSATRD strings', () => {
+    expect(guessDdmCcsid(ddmCodec().encode('QDB2/LINUXX8664'))).toBe(500)
+    expect(guessDdmCcsid(Buffer.from('QDB2/LINUXX8664'))).toBe(1208)
+    expect(guessDdmCcsid(new Uint8Array())).toBe(1208)
   })
 })

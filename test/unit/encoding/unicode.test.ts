@@ -44,6 +44,15 @@ describe.each([
     expect(codec.decode(Buffer.concat([order('0041'), Buffer.from([0x00])]))).toBe('A�')
   })
 
+  it('decodes lone surrogates as U+FFFD', () => {
+    expect(codec.decode(order('d83d0041'))).toBe('\ufffdA')
+    expect(codec.decode(order('0041de00'))).toBe('A\ufffd')
+  })
+
+  it('encodes lone surrogates as U+FFFD', () => {
+    expect(codec.encode('\ud83dA')).toEqualBytes(order('fffd0041'))
+  })
+
   it('does not modify the input bytes', () => {
     const input = order('00414e2d')
     const copy = Buffer.from(input)

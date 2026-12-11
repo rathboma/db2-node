@@ -7,6 +7,7 @@
  */
 export type EncodingOperation = 'decode' | 'encode'
 
+// TODO: extend Db2Error once it exists in src/errors/ (wire layer, #17).
 export class EncodingError extends Error {
   override name = 'EncodingError'
 }

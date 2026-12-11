@@ -1,63 +1,72 @@
 import type { Codec } from './codec'
+import { asBuffer, clampRange } from './codec'
+import type { CodePageTable } from './tables/table'
 
 /**
- * Codec for a single-byte code page given as a 256-character table, where
- * `table[b]` is the Unicode character for byte `b`. Used for EBCDIC (CCSID 37,
- * 500, 1047), ISO 8859-1 (819) and Windows-1252.
+ * Codec for a single-byte code page (EBCDIC 37/500/1047, ISO 8859, Windows
+ * and PC code pages). Decoding translates bytes into UTF-16LE in one scratch
+ * buffer and lets Node turn that into a string, which keeps large result sets
+ * fast. Encoding uses a 64 KB reverse table indexed by UTF-16 code unit.
  */
-export function createSingleByteCodec(
-  ccsid: number,
-  name: string,
-  table: string,
-  substitute: number,
-): Codec {
+export function createSingleByteCodec(page: CodePageTable): Codec {
+  const { ccsid, name, table, substitute } = page
   if (table.length !== 256) throw new Error(`CCSID ${ccsid}: table must have 256 entries`)
-  const reverse = buildReverse(table)
+  const units = Uint16Array.from({ length: 256 }, (_, b) => table.charCodeAt(b))
+  const reverse = new Uint8Array(0x10000).fill(substitute)
+  for (let b = 255; b >= 0; b--) reverse[units[b]!] = b
   return {
     ccsid,
     name,
     canEncode: true,
-    decode: (bytes) => decodeTable(bytes, table),
+    decode: (bytes, start, end) => decodeTable(bytes, units, start, end),
     encode: (text) => encodeTable(text, reverse, substitute),
   }
 }
 
-function buildReverse(table: string): Map<number, number> {
-  const reverse = new Map<number, number>()
-  for (let b = 0; b < 256; b++) reverse.set(table.charCodeAt(b), b)
-  return reverse
-}
-
-function decodeTable(bytes: Uint8Array, table: string): string {
-  let out = ''
-  // Build in slices so very large values do not create one char per concat.
-  const CHUNK = 4096
-  for (let start = 0; start < bytes.length; start += CHUNK) {
-    const end = Math.min(start + CHUNK, bytes.length)
-    const chars = new Array<string>(end - start)
-    for (let i = start; i < end; i++) chars[i - start] = table[bytes[i]!]!
-    out += chars.join('')
+/** ISO 8859-1: every byte is the code point of the same value, decoded natively. */
+export function createLatin1Codec(ccsid: number): Codec {
+  const units = Uint16Array.from({ length: 256 }, (_, b) => b)
+  const base = createSingleByteCodec({
+    ccsid,
+    name: 'ISO 8859-1',
+    substitute: 0x1a,
+    table: String.fromCharCode(...units),
+  })
+  return {
+    ...base,
+    decode: (bytes, start, end) => {
+      const [s, e] = clampRange(bytes.length, start, end)
+      return asBuffer(bytes, s, e).toString('latin1')
+    },
   }
-  return out
 }
 
-function encodeTable(text: string, reverse: Map<number, number>, substitute: number): Buffer {
+function decodeTable(bytes: Uint8Array, units: Uint16Array, start?: number, end?: number): string {
+  const [s, e] = clampRange(bytes.length, start, end)
+  const out = Buffer.allocUnsafe((e - s) * 2)
+  // Explicit little-endian writes, so this is correct on big-endian hosts too.
+  for (let i = s, o = 0; i < e; i++, o += 2) {
+    const unit = units[bytes[i]!]!
+    out[o] = unit & 0xff
+    out[o + 1] = unit >> 8
+  }
+  return out.toString('utf16le')
+}
+
+function encodeTable(text: string, reverse: Uint8Array, substitute: number): Buffer {
   const out = Buffer.allocUnsafe(text.length)
   let n = 0
   for (let i = 0; i < text.length; i++) {
     const unit = text.charCodeAt(i)
-    // A surrogate pair is one character outside every single-byte table:
-    // emit one substitution byte for the pair, not one per code unit.
-    if (isHighSurrogate(unit) && isLowSurrogate(text.charCodeAt(i + 1))) i++
-    out[n++] = reverse.get(unit) ?? substitute
+    if (unit >= 0xd800 && unit <= 0xdfff) {
+      // A surrogate pair is one character outside every single-byte table:
+      // emit one substitution byte for the pair, and one for a lone surrogate.
+      const low = text.charCodeAt(i + 1)
+      if (unit <= 0xdbff && low >= 0xdc00 && low <= 0xdfff) i++
+      out[n++] = substitute
+      continue
+    }
+    out[n++] = reverse[unit]!
   }
   return out.subarray(0, n)
-}
-
-function isHighSurrogate(unit: number): boolean {
-  return unit >= 0xd800 && unit <= 0xdbff
-}
-
-function isLowSurrogate(unit: number): boolean {
-  return unit >= 0xdc00 && unit <= 0xdfff
 }

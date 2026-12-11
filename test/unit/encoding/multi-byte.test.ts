@@ -10,6 +10,17 @@ describe('multi-byte CCSIDs (decode only)', () => {
     [1386, 'd6d0cec4', '中文'],
     [1383, 'd6d0cec4', '中文'],
     [5488, 'd6d0cec4', '中文'],
+    [1392, 'd6d0cec4', '中文'],
+    // DBCS companions decode GRAPHIC data of non-Unicode databases
+    [1385, 'd6d0cec4', '中文'],
+    [1382, 'd6d0cec4', '中文'],
+    [971, 'c7d1b1b9', '한국'],
+    [1362, 'c7d1b1b9', '한국'],
+    [947, 'a4a4a4e5', '中文'],
+    // SBCS companions
+    [897, '41b1', 'Aｱ'],
+    [1114, '616263', 'abc'],
+    [1088, '616263', 'abc'],
     [970, 'c7d1b1b9', '한국'],
     [1363, 'c7d1b1b9', '한국'],
     [950, 'a4a4a4e5', '中文'],
@@ -20,6 +31,10 @@ describe('multi-byte CCSIDs (decode only)', () => {
 
   it('decodes mixed single- and double-byte data', () => {
     expect(getCodec(943).decode(Buffer.from('41836542', 'hex'))).toBe('AテB')
+  })
+
+  it('uses the Windows-31J mapping for IBM-943 (pinned, differs from IBM tables)', () => {
+    expect(getCodec(943).decode(Buffer.from('8160', 'hex'))).toBe('\uff5e')
   })
 
   it('decodes GB 18030 four-byte sequences', () => {

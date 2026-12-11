@@ -7,5 +7,6 @@ export {
   DDM_UNICODE_CCSID,
   UNICODEMGR_REQUEST_LEVEL,
   ddmCodec,
+  guessDdmCcsid,
   negotiatedDdmCcsid,
 } from './ddm-ccsid'

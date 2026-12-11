@@ -1,19 +1,8 @@
 import { UnsupportedCcsidError } from '../errors/encoding-error'
 import type { Codec } from './codec'
 import { createMultiByteCodec, MULTI_BYTE_CCSIDS } from './multi-byte'
-import { createSingleByteCodec } from './single-byte'
-import { CCSID_37_NAME, CCSID_37_SUBSTITUTE, CCSID_37_TABLE } from './tables/ccsid-37.generated'
-import { CCSID_500_NAME, CCSID_500_SUBSTITUTE, CCSID_500_TABLE } from './tables/ccsid-500.generated'
-import {
-  CCSID_1047_NAME,
-  CCSID_1047_SUBSTITUTE,
-  CCSID_1047_TABLE,
-} from './tables/ccsid-1047.generated'
-import {
-  CCSID_1252_NAME,
-  CCSID_1252_SUBSTITUTE,
-  CCSID_1252_TABLE,
-} from './tables/ccsid-1252.generated'
+import { createLatin1Codec, createSingleByteCodec } from './single-byte'
+import { CODE_PAGE_TABLES } from './tables/index.generated'
 import { createUtf16Codec, utf8 } from './unicode'
 
 /** CCSID 65535 marks binary data (FOR BIT DATA): bytes, never text. */
@@ -25,8 +14,6 @@ export function isBinaryCcsid(ccsid: number): boolean {
 
 type Factory = () => Codec
 
-const latin1Table = String.fromCharCode(...Array.from({ length: 256 }, (_, b) => b))
-
 // Tables are built on first use, so an app that only speaks UTF-8 never
 // builds the EBCDIC reverse maps.
 const FACTORIES = new Map<number, Factory>([
@@ -34,26 +21,33 @@ const FACTORIES = new Map<number, Factory>([
   [1200, () => createUtf16Codec(1200, 'UTF-16BE', true)],
   [13488, () => createUtf16Codec(13488, 'UCS-2BE', true)],
   [1202, () => createUtf16Codec(1202, 'UTF-16LE', false)],
-  [819, () => createSingleByteCodec(819, 'ISO 8859-1', latin1Table, 0x1a)],
-  [
-    1252,
-    () => createSingleByteCodec(1252, CCSID_1252_NAME, CCSID_1252_TABLE, CCSID_1252_SUBSTITUTE),
-  ],
-  [37, () => createSingleByteCodec(37, CCSID_37_NAME, CCSID_37_TABLE, CCSID_37_SUBSTITUTE)],
-  [500, () => createSingleByteCodec(500, CCSID_500_NAME, CCSID_500_TABLE, CCSID_500_SUBSTITUTE)],
-  [
-    1047,
-    () => createSingleByteCodec(1047, CCSID_1047_NAME, CCSID_1047_TABLE, CCSID_1047_SUBSTITUTE),
-  ],
+  [819, () => createLatin1Codec(819)],
+  ...CODE_PAGE_TABLES.map((page): [number, Factory] => [
+    page.ccsid,
+    () => createSingleByteCodec(page),
+  ]),
+])
+
+// CCSIDs that are the same code page as another one.
+const ALIASES = new Map<number, number>([
+  [5348, 1252], // Windows-1252 with euro, identical to the current 1252 table
+  [17584, 13488], // UCS-2 big-endian, newer CCSID
 ])
 
 const cache = new Map<number, Codec | null>()
 
-/** The codec for a CCSID, or undefined if none is available in this runtime. */
+/**
+ * The codec for a CCSID, or undefined if none is available in this runtime.
+ * Callers should look codecs up lazily, per column, so a CCSID the driver
+ * does not know fails only when data in it is actually read.
+ */
 export function findCodec(ccsid: number): Codec | undefined {
   let codec = cache.get(ccsid)
   if (codec === undefined) {
-    codec = FACTORIES.get(ccsid)?.() ?? createMultiByteCodec(ccsid) ?? null
+    const alias = ALIASES.get(ccsid)
+    codec = alias
+      ? (findCodec(alias) ?? null)
+      : (FACTORIES.get(ccsid)?.() ?? createMultiByteCodec(ccsid) ?? null)
     cache.set(ccsid, codec)
   }
   return codec ?? undefined
@@ -76,5 +70,5 @@ export function hasCodec(ccsid: number): boolean {
 
 /** Every CCSID the registry knows, including decode-only ones this runtime may lack. */
 export function knownCcsids(): number[] {
-  return [...FACTORIES.keys(), ...MULTI_BYTE_CCSIDS].sort((a, b) => a - b)
+  return [...FACTORIES.keys(), ...ALIASES.keys(), ...MULTI_BYTE_CCSIDS].sort((a, b) => a - b)
 }

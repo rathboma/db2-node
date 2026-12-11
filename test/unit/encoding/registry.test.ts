@@ -10,12 +10,15 @@ import {
 import { EncodingError, UnsupportedCcsidError } from '../../../src/errors/encoding-error'
 
 describe('CCSID registry', () => {
-  it.each([37, 500, 1047, 819, 1252, 1208, 1200, 1202, 13488])('has a codec for %i', (ccsid) => {
-    const codec = getCodec(ccsid)
-    expect(codec.ccsid).toBe(ccsid)
-    expect(codec.canEncode).toBe(true)
-    expect(hasCodec(ccsid)).toBe(true)
-  })
+  it.each([37, 500, 1047, 819, 850, 912, 915, 923, 1250, 1251, 1252, 1208, 1200, 1202, 13488])(
+    'has a codec for %i',
+    (ccsid) => {
+      const codec = getCodec(ccsid)
+      expect(codec.ccsid).toBe(ccsid)
+      expect(codec.canEncode).toBe(true)
+      expect(hasCodec(ccsid)).toBe(true)
+    },
+  )
 
   it('returns the same codec object on every lookup', () => {
     expect(getCodec(500)).toBe(getCodec(500))
@@ -29,8 +32,17 @@ describe('CCSID registry', () => {
     )
   })
 
+  // Multi-byte codecs need ICU's TextDecoder, which official Node and Electron
+  // builds ship. Small-ICU builds would only lack those.
   it('every known CCSID resolves in this runtime', () => {
-    for (const ccsid of knownCcsids()) expect(findCodec(ccsid)?.ccsid).toBe(ccsid)
+    for (const ccsid of knownCcsids()) expect(findCodec(ccsid), `CCSID ${ccsid}`).toBeDefined()
+  })
+
+  it.each([
+    [5348, 1252],
+    [17584, 13488],
+  ])('CCSID %i is an alias of %i', (alias, target) => {
+    expect(getCodec(alias)).toBe(getCodec(target))
   })
 
   it('throws a clear error for an unknown CCSID', () => {

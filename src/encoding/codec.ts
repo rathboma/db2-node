@@ -14,18 +14,26 @@ export interface Codec {
   /** False for decode-only codecs (multi-byte Asian code pages). */
   readonly canEncode: boolean
   /**
-   * Decode bytes into a string. Never throws: invalid sequences become U+FFFD,
-   * and single-byte tables map every byte.
+   * Decode `bytes[start, end)` into a string. Never throws: invalid sequences
+   * (including lone UTF-16 surrogates) become U+FFFD, and single-byte tables
+   * map every byte. The range lets row decoders read cells in place.
    */
-  decode(bytes: Uint8Array): string
+  decode(bytes: Uint8Array, start?: number, end?: number): string
   /**
    * Encode a string. Characters the code page cannot represent become its
-   * substitution character. Throws UnsupportedCcsidError if `canEncode` is false.
+   * substitution character; lone surrogates become U+FFFD (or the substitution
+   * byte in single-byte code pages). Throws UnsupportedCcsidError if `canEncode` is false.
    */
   encode(text: string): Buffer
 }
 
-/** Zero-copy Buffer view of a Uint8Array. */
-export function asBuffer(bytes: Uint8Array): Buffer {
-  return Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.length)
+/** Zero-copy Buffer view of `bytes[start, end)`. */
+export function asBuffer(bytes: Uint8Array, start = 0, end = bytes.length): Buffer {
+  return Buffer.from(bytes.buffer, bytes.byteOffset + start, Math.max(0, end - start))
+}
+
+/** Clamp a decode range to the array, like `subarray` does. */
+export function clampRange(length: number, start = 0, end = length): [number, number] {
+  const s = Math.min(Math.max(start, 0), length)
+  return [s, Math.min(Math.max(end, s), length)]
 }
