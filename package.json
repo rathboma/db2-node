@@ -60,7 +60,7 @@
     "@eslint/js": "^10.0.1",
     "@types/node": "^22.20.7",
     "@vitest/coverage-v8": "^5.1.2",
-    "db2-zos-emulator": "github:rathboma/DB2-IBM-zos-dev-emulator#4a9b5a18ac94337bb357b2e79f662bc700ffa283",
+    "db2-zos-emulator": "github:rathboma/DB2-IBM-zos-dev-emulator#da51a0412448cf9c6a19a5c8f15b34a2ced3540f",
     "eslint": "^10.16.0",
     "eslint-config-prettier": "^10.1.9",
     "globals": "^17.15.0",
