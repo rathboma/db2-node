@@ -133,7 +133,80 @@ describe('parseConnectionString', () => {
     expect(() => parseConnectionString('PWD=abc;def;UID=u')).not.toThrow(/def/)
   })
 
+  it('maps transaction settings, special registers and client info', () => {
+    expect(
+      parseConnectionString(
+        'AUTOCOMMIT=0;TXNISOLATION=8;CURRENTSCHEMA=app;CURRENTFUNCTIONPATH=SYSIBM, "My""Fns",x;' +
+          'CLIENTUSERID=alice;CLIENTWRKSTNNAME=ws1;CLIENTAPPLNAME=bks',
+      ),
+    ).toEqual({
+      autocommit: false,
+      isolation: 'RR',
+      currentSchema: 'APP',
+      currentPath: ['SYSIBM', 'My"Fns', 'X'],
+      clientInfo: { user: 'alice', workstation: 'ws1', application: 'bks' },
+    })
+    expect(parseConnectionString('CURRENTSCHEMA="MixedCase"').currentSchema).toBe('MixedCase')
+    expect(parseConnectionString('TXNISOLATION=1;AUTOCOMMIT=1')).toEqual({
+      isolation: 'UR',
+      autocommit: true,
+    })
+  })
+
+  it.each([
+    ['AUTOCOMMIT=yes', /AUTOCOMMIT/],
+    ['TXNISOLATION=32', /TXNISOLATION/],
+    ['CURRENTSCHEMA=a"b', /CURRENTSCHEMA/],
+    ['CURRENTFUNCTIONPATH=A,,B', /CURRENTFUNCTIONPATH/],
+  ])('rejects setting %s', (text, message) => {
+    expect(() => parseConnectionString(text)).toThrow(message)
+  })
+
   it('ignores empty parts', () => {
     expect(parseConnectionString(';;UID=u;;')).toEqual({ user: 'u' })
+  })
+})
+
+describe('normalizeOptions session settings', () => {
+  const base = { host: 'h', database: 'd', user: 'u', password: 'p' }
+
+  it('defaults to autocommit on, CS and no special registers', () => {
+    expect(normalizeOptions(base)).toMatchObject({
+      autocommit: true,
+      isolation: 'CS',
+      currentSchema: undefined,
+      currentPath: undefined,
+      clientInfo: undefined,
+    })
+  })
+
+  it('keeps settings that are given and copies the path', () => {
+    const path = ['A', 'B']
+    const o = normalizeOptions({
+      ...base,
+      autocommit: false,
+      isolation: 'UR',
+      currentSchema: 'App',
+      currentPath: path,
+      clientInfo: { user: 'x' },
+    })
+    expect(o).toMatchObject({ autocommit: false, isolation: 'UR', currentSchema: 'App' })
+    expect(o.currentPath).toEqual(path)
+    expect(o.currentPath).not.toBe(path)
+    expect(o.clientInfo).toEqual({ user: 'x', workstation: undefined, application: undefined })
+  })
+
+  it.each([
+    [{ autocommit: 'no' }, /autocommit/],
+    [{ isolation: 'NC' }, /isolation/],
+    [{ currentSchema: 5 }, /currentSchema/],
+    [{ currentSchema: '' }, /currentSchema/],
+    [{ currentPath: [] }, /currentPath/],
+    [{ currentPath: 'A' }, /currentPath/],
+    [{ currentPath: ['A', ''] }, /currentPath/],
+    [{ clientInfo: 'x' }, /clientInfo/],
+    [{ clientInfo: { user: 1 } }, /clientInfo.user/],
+  ])('rejects %o', (extra, message) => {
+    expect(() => normalizeOptions({ ...base, ...(extra as object) })).toThrow(message)
   })
 })

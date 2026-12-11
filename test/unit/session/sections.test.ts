@@ -59,3 +59,40 @@ describe('SectionPool', () => {
     expect(new SectionPool().immediate).toMatchObject({ packageId: 'SYSSH202', section: 65 })
   })
 })
+
+describe('SectionPool isolation', () => {
+  it('names packages with the isolation digit and keeps a section in its package', () => {
+    const pool = new SectionPool(small)
+    expect(pool.isolation).toBe('CS')
+    const cs = pool.acquire()
+    pool.isolation = 'UR'
+    const ur = pool.acquire()
+    expect([cs.packageId, ur.packageId]).toEqual(['SYSSH200', 'SYSSH100'])
+    expect(ur.section).toBe(2)
+    expect(pool.immediate.packageId).toBe('SYSSH101')
+    pool.isolation = 'RR'
+    expect(pool.immediate.packageId).toBe('SYSSH401')
+    pool.isolation = 'RS'
+    expect(pool.acquire().packageId).toBe('SYSSH300')
+    // Released at any level: the section number becomes free again.
+    pool.release(cs)
+    pool.release(ur)
+    expect(pool.inUse).toBe(1)
+    expect(pool.acquire()).toMatchObject({ packageId: 'SYSSH300', section: 1 })
+  })
+
+  it('refuses an unknown isolation level', () => {
+    const pool = new SectionPool(small)
+    expect(() => (pool.isolation = 'NC' as never)).toThrow(RangeError)
+    expect(pool.isolation).toBe('CS')
+  })
+
+  it('refuses a section from a package it does not know at any level', () => {
+    const pool = new SectionPool(small)
+    const s = pool.acquire()
+    expect(() => pool.release({ ...s, packageId: 'SYSSH500' })).toThrow(/not in use/)
+    expect(() => pool.release({ ...s, packageId: 'SYSLH200' })).toThrow(/not in use/)
+    pool.release({ ...s, packageId: 'SYSSH400' })
+    expect(pool.inUse).toBe(0)
+  })
+})

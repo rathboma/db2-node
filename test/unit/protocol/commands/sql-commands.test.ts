@@ -3,6 +3,7 @@ import { getCodec } from '../../../../src/encoding'
 import { Db2ReplyError, Db2SqlError } from '../../../../src/errors'
 import {
   buildExcsqlimm,
+  buildExcsqlset,
   expectSqlcard,
   parseEnduowrm,
   updatedDatabase,
@@ -46,6 +47,23 @@ describe('SQL commands', () => {
     expect(pkg.readUInt16BE(62)).toBe(3)
     expect([...params[1]!.data]).toEqual([0xf1])
     expect(readDdmObjects(data[0]!)[0]!.codePoint).toBe(CP.SQLSTT)
+  })
+
+  it('build EXCSQLSET with PKGNAMCSN and one SQLSTT per statement', () => {
+    const { command, data } = buildExcsqlset(
+      { rdbnam: 'TESTDB', section, statements: ['SET SCHEMA A', "SET CLIENT USERID 'u'"] },
+      ebcdic,
+      utf8,
+    )
+    const [cmd] = readDdmObjects(command)
+    expect(cmd!.codePoint).toBe(CP.EXCSQLSET)
+    expect(readDdmObjects(cmd!.data).map((p) => p.codePoint)).toEqual([CP.PKGNAMCSN])
+    expect(data).toHaveLength(2)
+    const text = Buffer.from(readDdmObjects(data[1]!)[0]!.data)
+    expect(text.subarray(5, -1).toString()).toBe("SET CLIENT USERID 'u'")
+    expect(() => buildExcsqlset({ rdbnam: 'X', section, statements: [] }, ebcdic, utf8)).toThrow(
+      RangeError,
+    )
   })
 
   it('put statement text in the single-byte part of SQLSTT when asked', () => {

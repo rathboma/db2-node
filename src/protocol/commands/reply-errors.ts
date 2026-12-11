@@ -32,6 +32,9 @@ const DESCRIPTIONS: Record<number, string> = {
   [CP.ABNUOWRM]: 'unit of work ended abnormally',
 }
 
+/** Reply messages whose SQLCA says what failed: reported as Db2SqlError. */
+const SQL_REPLIES = new Set<number>([CP.SQLERRRM, CP.ABNUOWRM, CP.CMMRQSRM])
+
 /**
  * The error for a reply message that reports a failure, with the SQLCA that
  * came with it, if any. `context` names what was being done, e.g.
@@ -41,8 +44,10 @@ export function replyError(reply: ReplyMessage, context: string, sqlca?: SqlCa):
   if (reply.codePoint === CP.SECCHKRM && reply.secchkcd !== undefined) {
     return authError(reply.secchkcd)
   }
-  // SQLERRRM is how the server says an SQL statement failed: the SQLCA has the details.
-  if (reply.codePoint === CP.SQLERRRM && sqlca && sqlca.sqlcode < 0) {
+  // SQLERRRM is how the server says an SQL statement failed: the SQLCA has the
+  // details. ABNUOWRM (the server rolled back, e.g. -911) and CMMRQSRM (a
+  // COMMIT statement refused, -426/-427) carry one too.
+  if (SQL_REPLIES.has(reply.codePoint) && sqlca && sqlca.sqlcode < 0) {
     return sqlError(sqlca, reply)
   }
   let what = DESCRIPTIONS[reply.codePoint] ?? 'request failed'

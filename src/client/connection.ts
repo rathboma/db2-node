@@ -1,9 +1,11 @@
 import { readFile } from 'node:fs/promises'
-import { Db2ConnectionError } from '../errors'
-import { openSession, parseConnectionString } from '../session'
-import type { ConnectOptions, ServerProfile, Session } from '../session'
-import { executeImmediate } from '../statement'
+import { Db2ConnectionError, Db2Error } from '../errors'
+import { checkIsolation, openSession, parseConnectionString } from '../session'
+import type { ClientInfo, ConnectOptions, IsolationLevel, ServerProfile, Session } from '../session'
+import { commit, executeImmediate, rollback, setSpecialRegisters } from '../statement'
 import type { ExecuteResult } from '../statement'
+import { runTransaction } from './transaction'
+import type { Transaction, TransactionOptions } from './transaction'
 
 export interface ExecuteOptions {
   /**
@@ -26,6 +28,9 @@ export function sessionOf(connection: Connection): Session {
 
 /** An open connection to a Db2 database. */
 export class Connection {
+  /** True while transaction() runs. */
+  #inTransaction = false
+
   private constructor() {}
 
   /** @internal Wraps an open session; use connect(). */
@@ -49,6 +54,94 @@ export class Connection {
     return executeImmediate(sessionOf(this), sql, options)
   }
 
+  /**
+   * True (the default) when every statement is committed as it runs. With
+   * autocommit off, changes stay in the unit of work until commit() or
+   * rollback().
+   */
+  get autocommit(): boolean {
+    return sessionOf(this).autocommit
+  }
+
+  /**
+   * Turn autocommit on or off. Turning it on commits the open unit of work,
+   * as JDBC does; autocommit is on from the call, even if that commit fails.
+   * Not allowed inside transaction().
+   */
+  async setAutocommit(on: boolean, options: ExecuteOptions = {}): Promise<void> {
+    if (typeof on !== 'boolean') throw new TypeError('autocommit must be a boolean')
+    this.checkNoTransaction('change autocommit')
+    const session = sessionOf(this)
+    if (on === session.autocommit) return
+    session.autocommit = on
+    if (on) await commit(session, options)
+  }
+
+  /**
+   * Isolation level of statements run from now on: UR, CS (the default),
+   * RS or RR. Set it outside transaction(); a transaction can pick its own.
+   */
+  get isolation(): IsolationLevel {
+    return sessionOf(this).isolation
+  }
+
+  set isolation(level: IsolationLevel) {
+    checkIsolation(level)
+    this.checkNoTransaction('change the isolation level')
+    sessionOf(this).isolation = level
+  }
+
+  /** Commit the open unit of work (with autocommit off). */
+  async commit(options: ExecuteOptions = {}): Promise<void> {
+    this.checkNoTransaction('commit')
+    return await commit(sessionOf(this), options)
+  }
+
+  /** Roll back the open unit of work (with autocommit off). */
+  async rollback(options: ExecuteOptions = {}): Promise<void> {
+    this.checkNoTransaction('roll back')
+    return await rollback(sessionOf(this), options)
+  }
+
+  /**
+   * Run `fn` in a transaction: its statements are committed together when
+   * it resolves, and rolled back when it throws. Resolves with what `fn`
+   * returned. Statements run with `conn.execute()` while it is active join
+   * the transaction. One transaction at a time per connection; with
+   * autocommit off, commit or roll back pending changes first.
+   */
+  async transaction<T>(
+    fn: (tx: Transaction) => Promise<T> | T,
+    options: TransactionOptions = {},
+  ): Promise<T> {
+    if (typeof fn !== 'function') throw new TypeError('transaction() needs a function')
+    if (options.isolation !== undefined) checkIsolation(options.isolation)
+    this.checkNoTransaction('start a transaction')
+    this.#inTransaction = true
+    try {
+      return await runTransaction(sessionOf(this), fn, options)
+    } finally {
+      this.#inTransaction = false
+    }
+  }
+
+  /** Set the default schema for unqualified names, exactly as stored (case-sensitive). */
+  setSchema(schema: string, options: ExecuteOptions = {}): Promise<void> {
+    return setSpecialRegisters(sessionOf(this), { schema }, options)
+  }
+
+  /** Set the schemas searched for unqualified functions, types and procedures. */
+  setPath(path: readonly string[], options: ExecuteOptions = {}): Promise<void> {
+    return setSpecialRegisters(sessionOf(this), { path }, options)
+  }
+
+  /** Set client information shown in monitoring; unset fields keep their value. */
+  async setClientInfo(clientInfo: ClientInfo, options: ExecuteOptions = {}): Promise<void> {
+    if (clientInfo === null || typeof clientInfo !== 'object')
+      throw new TypeError('clientInfo must be an object')
+    return await setSpecialRegisters(sessionOf(this), { clientInfo }, options)
+  }
+
   /** True once the connection is closed or has failed. */
   get closed(): boolean {
     const state = sessionOf(this).state
@@ -64,6 +157,10 @@ export class Connection {
   close(): Promise<void> {
     return sessionOf(this).close()
   }
+
+  private checkNoTransaction(action: string) {
+    if (this.#inTransaction) throw new Db2Error(`cannot ${action} while a transaction() is running`)
+  }
 }
 
 /**
@@ -71,7 +168,23 @@ export class Connection {
  * connection string (`DATABASE=...;HOSTNAME=...;PORT=...;UID=...;PWD=...`).
  */
 export async function connect(options: ConnectOptions | string): Promise<Connection> {
-  return Connection.fromSession(await openSession(await resolveOptions(options)))
+  const resolved = await resolveOptions(options)
+  const session = await openSession(resolved)
+  try {
+    await setSpecialRegisters(
+      session,
+      {
+        schema: resolved.currentSchema,
+        path: resolved.currentPath,
+        clientInfo: resolved.clientInfo,
+      },
+      { signal: resolved.signal },
+    )
+  } catch (err) {
+    session.destroy()
+    throw err
+  }
+  return Connection.fromSession(session)
 }
 
 async function resolveOptions(options: ConnectOptions | string): Promise<ConnectOptions> {

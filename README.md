@@ -211,11 +211,18 @@ A `Session` is one authenticated DRDA conversation on one socket.
 - **Options** (`options.ts`, `connection-string.ts`): `host`, `port` (50000),
   `database`, `user`, `password`, `ssl` (`true` or TLS settings),
   `securityMechanism`, `connectTimeout`, `keepAlive`, `applicationName`
-  (EXTNAM), `trace`, `signal`. The normalised password is not enumerable and
+  (EXTNAM), `trace`, `signal`, plus `autocommit`, `isolation`,
+  `currentSchema`, `currentPath` and `clientInfo` (`user`, `workstation`,
+  `application`). The normalised password is not enumerable and
   `toString()` hides it. CLI-style strings use the keywords `DATABASE`,
   `HOSTNAME`, `PORT`, `UID`, `PWD`, `PROTOCOL=TCPIP`, `SECURITY=SSL`,
   `SSLServerCertificate` (a CA file), `AUTHENTICATION=SERVER|SERVER_ENCRYPT`,
-  `CONNECTTIMEOUT` (seconds) and `APPNAME`; `{...}` quotes a value holding `;`,
+  `CONNECTTIMEOUT` (seconds), `APPNAME`, `AUTOCOMMIT` (0/1), `TXNISOLATION`
+  (1 UR, 2 CS, 4 RS, 8 RR), `CURRENTSCHEMA`, `CURRENTFUNCTIONPATH` (schema
+  names read as SQL does: upper case unless in double quotes),
+  `CLIENTUSERID`, `CLIENTWRKSTNNAME` and `CLIENTAPPLNAME` (client info:
+  `CLIENTAPPLNAME` sets CLIENT_APPLNAME, while `APPNAME` sets EXTNAM); a
+  quoted path name cannot hold a comma. `{...}` quotes a value holding `;`,
   and an unknown keyword throws.
 - **Authentication** (`auth/`): `auto` (the default) proposes EUSRIDPWD on plain
   TCP (or TLS with `rejectUnauthorized: false`) and USRIDPWD inside verified
@@ -237,7 +244,13 @@ A `Session` is one authenticated DRDA conversation on one socket.
   running out is a `Db2Error` that says to close statements, not a server
   failure. The last section (`SYSSH202` 65) is kept out of the pool for
   `EXCSQLIMM`, which holds nothing once answered: requests run one at a time,
-  so every queued immediate statement shares it. The consistency token is a
+  so every queued immediate statement shares it. Isolation is chosen by
+  package: Db2 binds the same packages per level (`SYSSH1xx` UR, `SYSSH2xx`
+  CS, `SYSSH3xx` RS, `SYSSH4xx` RR), so `session.isolation` (the pool's
+  `isolation`) only changes the digit in the package id of sections handed
+  out afterwards; it costs no round trip, and a prepared statement keeps the
+  level it was prepared at. `CURRENT ISOLATION` stays blank, because the
+  driver never sets it. Section numbers are shared across levels. The consistency token is a
   DDM byte string, sent as ASCII whatever the DDM CCSID (EBCDIC gets
   SQL0818N). The database name is upper-cased and limited to 18 bytes, the
   fixed `PKGNAMCSN` form.
@@ -246,10 +259,22 @@ A `Session` is one authenticated DRDA conversation on one socket.
   statement text (the mixed-byte CCSID, UTF-8) and how to read SQLCARDs
   (byte order and single-byte CCSID). `replyGroups(collector)` splits a
   reply chain into one list of DDM objects per command.
-- **Transaction state**: `session.autocommit` (on by default) makes each
-  statement send `RDBCMM` in the same request chain, so a statement plus its
-  commit is one round trip. Isolation level and special registers (current
-  schema, client info) applied with `EXCSQLSET` come with #64.
+- **Transaction state** (`transaction-state.ts`): `session.transaction`
+  holds `autocommit` (on by default: each statement sends `RDBCMM` in the
+  same request chain, so a statement plus its commit is one round trip),
+  `sqlCommitAllowed` (`RDBCMTOK`: may SQL text `COMMIT` or `ROLLBACK`; off
+  inside the transaction helper, where Db2 then refuses them with
+  `CMMRQSRM`, SQLCODE -426/-427) and `uncommittedUpdates`. The session
+  follows every reply chain: `RDBUPDRM` (sent with the first change in a
+  unit of work) sets it; `ENDUOWRM` (commit, rollback, or a `COMMIT`
+  statement) and `ABNUOWRM` (the server rolled back, e.g. -911 on a
+  deadlock or lock timeout) clear it and count in `endedUnitsOfWork`.
+  `whenIdle()` resolves once the requests queued so far have finished.
+  `session.registers` holds the special registers last set through the
+  driver, for a pool to restore. Reads open a unit of work without either, so it
+  says whether a rollback would lose changes, not whether locks are held.
+  Statements read `autocommit` when they are called, so changing it affects
+  later calls, not ones already queued.
 - **Cancellation**: query timeout and cancel via `INTRDBRQS` where the server
   supports it, otherwise by closing the socket and failing the session.
 
@@ -261,7 +286,14 @@ A `Session` is one authenticated DRDA conversation on one socket.
   SQLERRD3, warnings are SQLCAs with a positive SQLCODE other than +100. The
   statement's error wins over one from the commit after it.
 - `commit(session)` / `rollback(session)` send `RDBCMM` / `RDBRLLBCK` and
-  check `ENDUOWRM` (which Db2 sends with SVRCOD 4) and its SQLCARD.
+  check `ENDUOWRM` (which Db2 sends with SVRCOD 4) and its SQLCARD. A
+  commit the server answers with UOWDSP "rolled back" throws.
+- `setSpecialRegisters(session, { schema, path, clientInfo })` sends one
+  `EXCSQLSET` per `SET` statement (`SET SCHEMA 'x'`, `SET PATH = 'A', 'B'`,
+  `SET CLIENT USERID|WRKSTNNAME|APPLNAME 'x'`), all in one round trip, so an
+  error names its statement. Values are string constants, so names are
+  exact (case-sensitive). Db2 answers a `SET` it cannot apply with +799
+  (ignored) instead of an error; the driver throws `Db2SqlError` for it.
 
 - `Statement`: prepare, describe, bind and execute. Holds its section and the
   described input/output layouts.
@@ -297,6 +329,25 @@ await conn.close()
   timestamps default to strings (Db2 timestamps have up to 12 fractional digits),
   with an option for `Date`.
 - `conn.execute(sql)` runs a statement that returns no rows and commits it.
+- Transactions (`client/transaction.ts`): `conn.transaction(fn, { isolation })`
+  turns autocommit off, runs `fn(tx)`, commits when it resolves and rolls
+  back when it throws, then restores autocommit and isolation. Statements run
+  with `conn.execute()` meanwhile join the transaction (one connection is one
+  conversation). It first waits for statements queued before it. Inside it,
+  `COMMIT`/`ROLLBACK` statements are refused (`Db2SqlError` with `reply`
+  `CMMRQSRM`). If the server ends the unit of work itself (`ABNUOWRM`, a
+  class 40 error such as -911, even one the callback caught), `tx` refuses
+  further statements and the helper rolls back instead of committing, so
+  part of a transaction is never committed. It also waits for statements
+  the callback started without awaiting before it commits. One transaction
+  per connection at a time; with autocommit off it refuses to start over
+  uncommitted changes. `conn.setAutocommit(on)` (turning it on commits, as
+  in JDBC; autocommit stays on even if that commit fails), `conn.commit()`,
+  `conn.rollback()` and `conn.isolation` throw while a transaction runs.
+- Session settings: `conn.isolation` (`UR`, `CS`, `RS`, `RR`),
+  `conn.setSchema(name)`, `conn.setPath(names)` and
+  `conn.setClientInfo({ user, workstation, application })`; the same as
+  connect options are applied right after connecting.
 - SQL failures are `Db2SqlError` (a `Db2Error`) with `sqlcode`, `sqlstate`,
   `tokens`, `sqlerrproc`, `sqlerrd`, `messageId` (`SQL0104N`) and `code`, a
   category from the SQLSTATE: `SYNTAX_ERROR` (42601), `UNDEFINED_OBJECT`
@@ -307,8 +358,9 @@ await conn.close()
   no message text, so the message is `SQL0204N SQLCODE=-204, SQLSTATE=42704.
   Tokens: "S.T".`; the driver will optionally fetch the text with
   `SYSPROC.SQLCAMESSAGE`, the way the CLI does (#63). DDM-level failures
-  (`PRCCNVRM`, `SYNTAXRM`, `RDBNACRM`, ...) stay `Db2ReplyError`; an `SQLERRRM`
-  that carries a negative SQLCODE becomes `Db2SqlError` with `reply` set.
+  (`PRCCNVRM`, `SYNTAXRM`, `RDBNACRM`, ...) stay `Db2ReplyError`; an `SQLERRRM`,
+  `ABNUOWRM` or `CMMRQSRM` that carries a negative SQLCODE becomes
+  `Db2SqlError` with `reply` set.
 - `Pool` is a thin layer over `Client` (idle timeout, max size, validation query).
 
 ### Beekeeper Studio fit
