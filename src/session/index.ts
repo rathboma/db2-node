@@ -9,3 +9,4 @@ export type { ConnectOptions, NormalizedOptions, SecurityMechanism } from './opt
 export { parseConnectionString } from './connection-string'
 export { buildServerProfile, productVersion } from './server-profile'
 export type { ServerProfile } from './server-profile'
+export { classIsLittleEndian } from './server-profile'

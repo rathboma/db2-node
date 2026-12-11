@@ -1,4 +1,5 @@
-import { readFileSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
+import { Db2ConnectionError } from '../errors'
 import { openSession, parseConnectionString } from '../session'
 import type { ConnectOptions, ServerProfile, Session } from '../session'
 
@@ -6,29 +7,45 @@ import type { ConnectOptions, ServerProfile, Session } from '../session'
  * An open connection to a Db2 database. Running SQL arrives with the
  * statement layer; for now a connection can report the server and close.
  */
+/** Each connection's session, for the layers above; not part of the public API. */
+const sessions = new WeakMap<Connection, Session>()
+
+/** The session behind a connection. Internal: not exported from the package. */
+export function sessionOf(connection: Connection): Session {
+  const session = sessions.get(connection)
+  if (!session) throw new TypeError('not a connection made by connect()')
+  return session
+}
+
 export class Connection {
-  /** @internal */
-  constructor(readonly session: Session) {}
+  private constructor() {}
+
+  /** @internal Wraps an open session; use connect(). */
+  static fromSession(session: Session): Connection {
+    const connection = new Connection()
+    sessions.set(connection, session)
+    return connection
+  }
 
   /** What the server said about itself while connecting: product, version, CCSIDs. */
   get server(): ServerProfile {
-    return this.session.server
+    return sessionOf(this).server
   }
 
   /** True once the connection is closed or has failed. */
   get closed(): boolean {
-    const state = this.session.state
+    const state = sessionOf(this).state
     return state === 'closed' || state === 'failed'
   }
 
   /** Call `listener` once when the connection closes or fails. */
-  onClose(listener: (error?: Error) => void): void {
-    this.session.onClose(listener)
+  onClose(listener: (error?: Error) => void): () => void {
+    return sessionOf(this).onClose(listener)
   }
 
   /** Close the connection after any running request. Safe to call twice. */
   close(): Promise<void> {
-    return this.session.close()
+    return sessionOf(this).close()
   }
 }
 
@@ -37,12 +54,22 @@ export class Connection {
  * connection string (`DATABASE=...;HOSTNAME=...;PORT=...;UID=...;PWD=...`).
  */
 export async function connect(options: ConnectOptions | string): Promise<Connection> {
-  return new Connection(await openSession(resolveOptions(options)))
+  return Connection.fromSession(await openSession(await resolveOptions(options)))
 }
 
-function resolveOptions(options: ConnectOptions | string): ConnectOptions {
+async function resolveOptions(options: ConnectOptions | string): Promise<ConnectOptions> {
   if (typeof options !== 'string') return options
   const { sslServerCertificate, ...parsed } = parseConnectionString(options)
   if (sslServerCertificate === undefined) return parsed
-  return { ...parsed, ssl: { ca: readFileSync(sslServerCertificate) } }
+  let ca: Buffer
+  try {
+    ca = await readFile(sslServerCertificate)
+  } catch (cause) {
+    throw new Db2ConnectionError(
+      'CONNECT_FAILED',
+      `cannot read SSLServerCertificate ${sslServerCertificate}: ${(cause as Error).message}`,
+      { cause },
+    )
+  }
+  return { ...parsed, ssl: { ca } }
 }

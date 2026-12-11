@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { getCodec } from '../../../src/encoding'
-import { buildServerProfile, productVersion } from '../../../src/session'
+import { buildServerProfile, classIsLittleEndian, productVersion } from '../../../src/session'
 import { newCorrelationToken } from '../../../src/session/correlation-token'
 
 describe('server profile', () => {
@@ -34,6 +34,19 @@ describe('server profile', () => {
       littleEndian: false,
       version: '12.1.5',
     })
+  })
+})
+
+describe('classIsLittleEndian', () => {
+  it.each([
+    ['QDB2/LINUXX8664', true],
+    ['QDB2/NT64', true],
+    ['QDB2/LINUXPPC64LE', true],
+    ['QDB2/AIX64', false],
+    ['QDB2/LINUXZ64', false],
+    ['QDB2', false],
+  ])('%s is little-endian: %s', (cls, little) => {
+    expect(classIsLittleEndian(cls)).toBe(little)
   })
 })
 

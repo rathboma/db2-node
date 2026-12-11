@@ -74,6 +74,22 @@ describe('connect', () => {
     ).rejects.toBeInstanceOf(Db2AuthenticationError)
   })
 
+  it('does not expose the session', async () => {
+    const port = await replayServer(loadRoundTrips('session/connect-usridpwd.hex'))
+    const conn = await connect({ ...base, port, securityMechanism: 'USRIDPWD' })
+    expect(Object.keys(conn)).toEqual([])
+    expect('session' in conn).toBe(false)
+    await conn.close()
+  })
+
+  it('reports a missing certificate file as a connection error', async () => {
+    await expect(connect('HOSTNAME=x;SSLServerCertificate=/nonexistent.pem')).rejects.toMatchObject(
+      {
+        code: 'CONNECT_FAILED',
+      },
+    )
+  })
+
   it('validates options before connecting', async () => {
     await expect(connect({ ...base, port: 70000 })).rejects.toThrow(RangeError)
     await expect(connect('NOPE=1')).rejects.toThrow(/unknown connection string keyword/)

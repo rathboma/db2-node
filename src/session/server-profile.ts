@@ -49,6 +49,18 @@ export function buildServerProfile(
   }
 }
 
+/**
+ * Guess the byte order of a server from its class name (SRVCLSNM), for
+ * replies that come before ACCRDBRM names its TYPDEFNAM: Db2 LUW on x86
+ * (`QDB2/LINUXX8664`, `QDB2/NT64`) and little-endian Power
+ * (`QDB2/LINUXPPC64LE`) are little-endian; AIX, z/OS, IBM i and Linux on Z
+ * are big-endian.
+ */
+export function classIsLittleEndian(srvclsnm: string | undefined): boolean {
+  if (!srvclsnm) return true
+  return /X86|X8664|AMD64|NT|WIN|LE$/i.test(srvclsnm.split('/').pop() ?? '')
+}
+
 function productFamily(prdid: string): ServerProfile['product'] {
   switch (prdid.slice(0, 3)) {
     case 'SQL':

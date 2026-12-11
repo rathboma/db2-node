@@ -1,3 +1,4 @@
+import { inspect } from 'node:util'
 import type { TraceOption } from '../trace'
 import type { TlsOptions } from '../transport'
 
@@ -35,7 +36,10 @@ export interface ConnectOptions {
   trace?: TraceOption
 }
 
-/** Options with defaults filled in. The password is not enumerable, so logging the object does not show it. */
+/**
+ * Options with defaults filled in. Logging it (`util.inspect`, `JSON.stringify`,
+ * `toString`) shows no password or TLS key material.
+ */
 export interface NormalizedOptions extends Required<
   Omit<ConnectOptions, 'signal' | 'trace' | 'ssl'>
 > {
@@ -89,10 +93,30 @@ export function normalizeOptions(options: ConnectOptions): NormalizedOptions {
     applicationName,
     signal: options.signal,
     trace: options.trace,
+    password: options.password,
   } as NormalizedOptions
-  Object.defineProperty(out, 'password', { value: options.password, enumerable: false })
-  Object.defineProperty(out, 'toString', { value: () => describeOptions(out), enumerable: false })
+  const hidden = (value: unknown) => ({ value, enumerable: false })
+  Object.defineProperties(out, {
+    toString: hidden(() => describeOptions(out)),
+    toJSON: hidden(() => redacted(out)),
+    [inspect.custom]: hidden(() => redacted(out)),
+  })
   return out
+}
+
+/** A copy that is safe to log: no password, and no TLS key, passphrase or client certificate. */
+function redacted(o: NormalizedOptions): Record<string, unknown> {
+  const { ssl, ...fields } = o
+  const rest: Record<string, unknown> = { ...fields }
+  delete rest.password
+  if (ssl === false) return { ...rest, password: '***', ssl }
+  const { key, passphrase, pfx, ...tls } = ssl as TlsOptions & { pfx?: unknown }
+  const hide = (v: unknown) => (v === undefined ? undefined : '***')
+  return {
+    ...rest,
+    password: '***',
+    ssl: { ...tls, key: hide(key), passphrase: hide(passphrase), pfx: hide(pfx) },
+  }
 }
 
 /** A one-line description for logs, without the password. */

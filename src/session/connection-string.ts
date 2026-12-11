@@ -10,10 +10,18 @@ import type { ConnectOptions, SecurityMechanism } from './options'
 export function parseConnectionString(text: string): ParsedConnectionString {
   if (typeof text !== 'string') throw new TypeError('connection string must be a string')
   const out: Target = {}
-  for (const [rawKey, value] of splitPairs(text)) {
-    const apply = KEYWORDS[rawKey.toUpperCase()]
-    if (!apply) throw new RangeError(`unknown connection string keyword ${rawKey}`)
+  const seen = new Set<string>()
+  let previous = ''
+  for (const [rawKey, value, at] of splitPairs(text)) {
+    const key = rawKey.toUpperCase()
+    const apply = KEYWORDS[key]
+    // After PWD the "keyword" may be the tail of a password that held a ";".
+    const name = previous === 'PWD' ? `at position ${at}` : rawKey
+    if (!apply) throw new RangeError(`unknown connection string keyword ${name}`)
+    if (seen.has(key)) throw new RangeError(`connection string keyword ${name} appears twice`)
+    seen.add(key)
     apply(out, value)
+    previous = key
   }
   if (out.tls) out.ssl = true
   delete out.tls
@@ -75,8 +83,8 @@ function parseSeconds(value: string, key: string): number {
 }
 
 /** `KEY=value;KEY={va;lue}` into pairs. Whitespace around keys and plain values is ignored. */
-function splitPairs(text: string): Array<[string, string]> {
-  const pairs: Array<[string, string]> = []
+function splitPairs(text: string): Array<[string, string, number]> {
+  const pairs: Array<[string, string, number]> = []
   let i = 0
   while (i < text.length) {
     const eq = text.indexOf('=', i)
@@ -90,15 +98,17 @@ function splitPairs(text: string): Array<[string, string]> {
       i = semi + 1
       continue
     }
+    const start = i
     const key = text.slice(i, eq).trim()
     if (key === '') throw new RangeError('connection string has a value without a keyword')
-    let j = eq + 1
-    while (text[j] === ' ') j++
+    const j = eq + 1
+    let k = j
+    while (text[k] === ' ') k++
     let value: string
-    if (text[j] === '{') {
-      const close = text.indexOf('}', j + 1)
+    if (text[k] === '{') {
+      const close = text.indexOf('}', k + 1)
       if (close === -1) throw new RangeError(`unclosed "{" in the value of ${key}`)
-      value = text.slice(j + 1, close)
+      value = text.slice(k + 1, close)
       const next = text.indexOf(';', close + 1)
       if (text.slice(close + 1, next === -1 ? undefined : next).trim() !== '') {
         throw new RangeError(`unexpected text after "}" in the value of ${key}`)
@@ -106,10 +116,12 @@ function splitPairs(text: string): Array<[string, string]> {
       i = next === -1 ? text.length : next + 1
     } else {
       const end = text.indexOf(';', j)
-      value = text.slice(j, end === -1 ? undefined : end).trim()
+      value = text.slice(j, end === -1 ? undefined : end)
+      // Passwords may start or end with spaces; other values are trimmed.
+      if (key.toUpperCase() !== 'PWD') value = value.trim()
       i = end === -1 ? text.length : end + 1
     }
-    pairs.push([key, value])
+    pairs.push([key, value, start])
   }
   return pairs
 }

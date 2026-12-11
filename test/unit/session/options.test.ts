@@ -26,6 +26,18 @@ describe('normalizeOptions', () => {
     expect(String(normalizeOptions({ ...base, ssl: true }))).toContain('(TLS)')
   })
 
+  it('keeps TLS key material out of logs but usable', () => {
+    const o = normalizeOptions({
+      ...base,
+      ssl: { passphrase: 'keypass', key: 'PRIVATE', ca: 'CA' },
+    })
+    expect(inspect(o)).not.toMatch(/keypass|PRIVATE/)
+    expect(JSON.stringify(o)).not.toMatch(/keypass|PRIVATE|s3cret/)
+    expect(inspect(o)).toContain('CA')
+    expect(o.ssl).toMatchObject({ passphrase: 'keypass', key: 'PRIVATE' })
+    expect({ ...o }.password).toBe('s3cret')
+  })
+
   it('turns ssl: true into empty TLS settings', () => {
     expect(normalizeOptions({ ...base, ssl: true }).ssl).toEqual({})
     expect(normalizeOptions({ ...base, ssl: { rejectUnauthorized: false } }).ssl).toEqual({
@@ -109,7 +121,14 @@ describe('parseConnectionString', () => {
     expect(() => parseConnectionString(text)).toThrow(message)
   })
 
+  it('keeps spaces in passwords and refuses repeated keywords', () => {
+    expect(parseConnectionString('PWD= pw ;UID= u ')).toEqual({ password: ' pw ', user: 'u' })
+    expect(() => parseConnectionString('UID=a;uid=b')).toThrow(/twice/)
+  })
+
   it('does not echo password text in errors', () => {
+    expect(() => parseConnectionString('UID=u;PWD=sec;ret=xx')).toThrow(/at position 14/)
+    expect(() => parseConnectionString('UID=u;PWD=sec;ret=xx')).not.toThrow(/ret/)
     expect(() => parseConnectionString('PWD=abc;def;UID=u')).toThrow(/position 8/)
     expect(() => parseConnectionString('PWD=abc;def;UID=u')).not.toThrow(/def/)
   })

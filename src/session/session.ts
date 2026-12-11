@@ -9,18 +9,29 @@ import type { NormalizedOptions } from './options'
 import type { ServerProfile } from './server-profile'
 
 /**
- * `connecting`: handshake in progress. `ready`: idle. `busy`: a request chain
- * is in flight. `closed`: closed by the caller. `failed`: the connection broke
- * or the conversation lost its place, so nothing more can be sent.
+ * `connecting`: handshake in progress. `ready`: idle. `busy`: requests are
+ * queued or in flight. `closed`: closed by the caller. `failed`: the
+ * connection broke or the conversation lost its place, so nothing more can
+ * be sent.
  */
 export type SessionState = 'connecting' | 'ready' | 'busy' | 'closed' | 'failed'
 
 export interface RequestOptions {
-  /** Abort the request. Aborting after it was sent fails the session: the reply can no longer be matched. */
+  /**
+   * Abort the request. Aborting while it waits in the queue rejects it at
+   * once; aborting after it was sent fails the session, because the reply can
+   * no longer be matched.
+   */
   signal?: AbortSignal
 }
 
+export interface CloseOptions {
+  /** How long to wait for queued requests before dropping the connection. Default 30000 ms. */
+  timeout?: number
+}
+
 const MAX_CORRELATION_ID = 0xffff
+const DEFAULT_CLOSE_TIMEOUT = 30_000
 
 /**
  * One authenticated DRDA conversation on one transport. DRDA allows one
@@ -35,9 +46,14 @@ export class Session {
   private tail: Promise<unknown> = Promise.resolve()
   private failure: Error | undefined
   private profile: ServerProfile | undefined
-  private readonly closeListeners: Array<(error?: Error) => void> = []
+  private readonly closeListeners = new Set<(error?: Error) => void>()
 
-  private constructor(private readonly transport: Transport) {}
+  private constructor(private readonly transport: Transport) {
+    // A server that drops an idle connection fails the session right away.
+    transport.onClosed((reason) => {
+      if (this.stateValue === 'ready') this.fail(reason)
+    })
+  }
 
   /**
    * Run the connect handshake on an open transport. On failure the
@@ -50,9 +66,18 @@ export class Session {
     const signals = [options.signal, timeout].filter((s): s is AbortSignal => s !== undefined)
     const signal = signals.length > 0 ? AbortSignal.any(signals) : undefined
     try {
-      session.profile = await handshake((commands) => session.exchange(commands, signal), options)
+      session.profile = await handshake(
+        (commands) => session.exchange(commands, signal),
+        options,
+        (message) => transport.traceEvent?.(message),
+      )
     } catch (err) {
       const error = handshakeError(err, options, signal, timeout)
+      session.fail(error)
+      throw error
+    }
+    if (transport.closed) {
+      const error = new Db2ConnectionError('CLOSED_BY_SERVER', 'server closed the connection')
       session.fail(error)
       throw error
     }
@@ -70,10 +95,18 @@ export class Session {
     return this.profile
   }
 
-  /** Call `listener` once when the session closes or fails, with the error if it failed. */
-  onClose(listener: (error?: Error) => void): void {
-    if (this.stateValue === 'closed' || this.stateValue === 'failed') listener(this.failure)
-    else this.closeListeners.push(listener)
+  /**
+   * Call `listener` once, asynchronously, when the session closes or fails,
+   * with the error if it failed. Returns a function that removes it.
+   */
+  onClose(listener: (error?: Error) => void): () => void {
+    if (this.stateValue === 'closed' || this.stateValue === 'failed') {
+      const failure = this.failure
+      queueMicrotask(() => listener(failure))
+      return () => {}
+    }
+    this.closeListeners.add(listener)
+    return () => this.closeListeners.delete(listener)
   }
 
   /**
@@ -82,31 +115,55 @@ export class Session {
    * closed or the connection breaks.
    */
   request(entries: readonly ChainEntry[], options: RequestOptions = {}): Promise<ReplyCollector> {
-    const run = async () => {
-      try {
-        options.signal?.throwIfAborted()
-        this.checkOpen()
-        return await this.send(entries, options.signal)
-      } finally {
-        this.pending--
-      }
-    }
+    const { signal } = options
     this.pending++
-    const result = this.tail.then(run, run)
-    this.tail = result.catch(() => {})
+    let settled = false
+    let rejectEarly: (reason: unknown) => void = () => {}
+    const early = new Promise<never>((_, reject) => (rejectEarly = reject))
+    const onAbort = () => rejectEarly(signal!.reason)
+    signal?.addEventListener('abort', onAbort, { once: true })
+    const run = async () => {
+      signal?.removeEventListener('abort', onAbort)
+      if (settled) return undefined
+      signal?.throwIfAborted()
+      this.checkOpen()
+      return await this.send(entries, signal)
+    }
+    const queued = this.tail.then(run, run)
+    this.tail = queued.catch(() => {})
+    const result = Promise.race([queued, early]) as Promise<ReplyCollector>
+    void result.then(
+      () => (settled = true),
+      () => (settled = true),
+    )
+    void queued.then(
+      () => this.pending--,
+      () => this.pending--,
+    )
+    if (signal?.aborted) onAbort()
     return result
   }
 
   /**
-   * Close the connection after requests already queued have finished. Safe
-   * to call more than once.
+   * Close the connection once queued requests have finished, or after
+   * `timeout` ms drop it. Safe to call more than once.
    */
-  async close(): Promise<void> {
+  async close(options: CloseOptions = {}): Promise<void> {
     if (this.stateValue === 'closed' || this.stateValue === 'failed') return
+    const timeout = options.timeout ?? DEFAULT_CLOSE_TIMEOUT
     const pending = this.tail
     const closing = (async () => {
-      await pending
-      if (this.stateValue === 'failed') return
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const expired = new Promise<boolean>((resolve) => {
+        timer = setTimeout(() => resolve(true), timeout)
+      })
+      const timedOut = await Promise.race([pending.then(() => false), expired])
+      clearTimeout(timer)
+      if (this.stateValue === 'failed' || this.stateValue === 'closed') return
+      if (timedOut) {
+        this.fail(new Db2ConnectionError('CLOSED', `close() timed out after ${timeout} ms`))
+        return
+      }
       this.stateValue = 'closed'
       await this.transport.close()
       this.notifyClose()
@@ -142,7 +199,12 @@ export class Session {
   }
 
   private async sendChain(entries: readonly ChainEntry[], signal?: AbortSignal) {
+    // Checked before anything is written, so a bad chain leaves the session usable.
     const chain = buildRequestChain(entries, this.nextId)
+    if (chain.expectedReplies.length === 0) {
+      chain.bytes.fill(0)
+      throw new RangeError('a request chain needs at least one command that expects a reply')
+    }
     const last = chain.correlationIds.at(-1)!
     this.nextId = last >= MAX_CORRELATION_ID ? 1 : last + 1
     try {
@@ -182,9 +244,11 @@ export class Session {
     this.notifyClose()
   }
 
+  /** Listeners run later, each on its own, so one that throws cannot hide the session's error. */
   private notifyClose() {
-    const listeners = this.closeListeners.splice(0)
-    for (const listener of listeners) listener(this.failure)
+    const failure = this.failure
+    for (const listener of this.closeListeners) queueMicrotask(() => listener(failure))
+    this.closeListeners.clear()
   }
 }
 
@@ -194,20 +258,17 @@ function handshakeError(
   signal: AbortSignal | undefined,
   timeout: AbortSignal | undefined,
 ): Error {
-  if (signal?.aborted && err === signal.reason) {
+  if (signal?.aborted) {
+    const where = `${options.host}:${options.port}`
     return timeout?.aborted
       ? new Db2ConnectionError(
           'CONNECT_TIMEOUT',
-          `connecting to ${options.host}:${options.port} timed out after ${options.connectTimeout} ms`,
+          `connecting to ${where} timed out after ${options.connectTimeout} ms`,
           { cause: err },
         )
-      : new Db2ConnectionError(
-          'CONNECT_ABORTED',
-          `connecting to ${options.host}:${options.port} was aborted`,
-          {
-            cause: err,
-          },
-        )
+      : new Db2ConnectionError('CONNECT_ABORTED', `connecting to ${where} was aborted`, {
+          cause: err,
+        })
   }
   return err instanceof Error ? err : new Db2Error(String(err))
 }

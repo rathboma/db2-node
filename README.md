@@ -182,8 +182,11 @@ A `Session` is one authenticated DRDA conversation on one socket.
   command layer can chain several DSSs (for example `PRPSQLSTT + OPNQRY`) into
   one round trip. A request aborted before it starts just rejects. Request
   bytes are zeroed after they are written, as they may hold credentials.
-  `close()` waits for queued requests, then closes the socket (DRDA has no
-  logout command; the server rolls back an open unit of work).
+  `close({ timeout })` waits up to 30 s for queued requests, then closes the
+  socket, or drops it if they are still running (DRDA has no logout command;
+  the server rolls back an open unit of work). The transport's `onClosed()`
+  hook fails an idle session as soon as the server drops it. `onClose`
+  listeners run asynchronously, so one that throws cannot hide the error.
 - **Options** (`options.ts`, `connection-string.ts`): `host`, `port` (50000),
   `database`, `user`, `password`, `ssl` (`true` or TLS settings),
   `securityMechanism`, `connectTimeout`, `keepAlive`, `applicationName`
@@ -194,8 +197,12 @@ A `Session` is one authenticated DRDA conversation on one socket.
   `CONNECTTIMEOUT` (seconds) and `APPNAME`; `{...}` quotes a value holding `;`,
   and an unknown keyword throws.
 - **Authentication** (`auth/`): `auto` (the default) proposes EUSRIDPWD on plain
-  TCP and USRIDPWD inside TLS, then follows the mechanism list the server sends
-  back when it refuses. An explicitly chosen mechanism is never swapped.
+  TCP (or TLS with `rejectUnauthorized: false`) and USRIDPWD inside verified
+  TLS, then follows the mechanism list the server sends back when it refuses.
+  Db2's default `AUTHENTICATION=SERVER` refuses EUSRIDPWD, so `auto` on plain
+  TCP then sends the password in clear text, as IBM's own clients do; the
+  trace says so. Use TLS to protect it. An explicitly chosen mechanism is
+  never swapped.
 - **Server profile**: manager levels from `EXCSATRD`, product id (`PRDID`, e.g.
   `SQL11059` for LUW 11.5.9), server class, `TYPDEFNAM` and CCSIDs from `ACCRDBRM`.
   Codecs read these instead of guessing.

@@ -34,6 +34,14 @@ export interface Transport extends AsyncIterable<Buffer> {
    * `readFrame()` until it rejects rather than checking this first.
    */
   readonly closed: boolean
+  /**
+   * Call `listener` once, asynchronously, when the transport becomes closed
+   * (by either side, or a failure), with the reason. Lets an idle session
+   * notice that the server went away.
+   */
+  onClosed(listener: (reason: Error) => void): void
+  /** Write a free-form line to the protocol trace, if tracing is on. */
+  traceEvent?(message: string): void
 }
 
 export interface ReadFrameOptions {

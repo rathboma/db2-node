@@ -39,6 +39,7 @@ export class StreamTransport implements Transport {
   private readonly waiters: Waiter[] = []
   private failure: Error | undefined
   private closing: Promise<void> | undefined
+  private readonly closedListeners: Array<(reason: Error) => void> = []
 
   constructor(
     private readonly stream: Duplex,
@@ -56,6 +57,12 @@ export class StreamTransport implements Transport {
 
   get closed(): boolean {
     return this.failure !== undefined
+  }
+
+  onClosed(listener: (reason: Error) => void): void {
+    const failure = this.failure
+    if (failure) queueMicrotask(() => listener(failure))
+    else this.closedListeners.push(listener)
   }
 
   write(frames: Uint8Array): Promise<void> {
@@ -201,6 +208,7 @@ export class StreamTransport implements Transport {
       this.tracer.event(`connection ended: ${error.message}`)
     }
     for (const waiter of this.waiters.splice(0)) waiter.reject(error)
+    for (const listener of this.closedListeners.splice(0)) queueMicrotask(() => listener(error))
   }
 }
 

@@ -12,6 +12,7 @@ import {
   SecMec,
   authError,
   secMecError,
+  secMecName,
   buildAccrdb,
   buildAccsec,
   buildExcsat,
@@ -34,7 +35,7 @@ import { EusridpwdKeyAgreement, fallbackSecMec, firstSecMec } from './auth'
 import type { ImplementedSecMec } from './auth'
 import { newCorrelationToken } from './correlation-token'
 import type { NormalizedOptions } from './options'
-import { buildServerProfile } from './server-profile'
+import { buildServerProfile, classIsLittleEndian } from './server-profile'
 import type { ServerProfile } from './server-profile'
 import { VERSION } from '../version'
 
@@ -59,7 +60,6 @@ const MANAGERS = new Map([
 ])
 
 /** SQLCARDs during ACCRDB use the representation and CCSIDs requested in it. */
-const ACCRDB_SQLCARD: SqlcardOptions = { littleEndian: true, codec: getCodec(TYPDEFOVR.sbc) }
 
 /**
  * Run the DRDA connect flow: EXCSAT and ACCSEC in one round trip, a second
@@ -69,10 +69,16 @@ const ACCRDB_SQLCARD: SqlcardOptions = { littleEndian: true, codec: getCodec(TYP
 export async function handshake(
   exchange: Exchange,
   options: NormalizedOptions,
+  trace: (message: string) => void = () => {},
 ): Promise<ServerProfile> {
-  const security = await exchangeAttributes(exchange, options)
+  const security = await exchangeAttributes(exchange, options, trace)
   const { attrs, codec } = security
-  const secchk = buildSecchk(options.database, credentials(security, options), codec)
+  const creds = credentials(security, options)
+  const secchk = buildSecchk(options.database, creds, codec)
+  if (creds.secmec === SecMec.EUSRIDPWD) {
+    creds.encryptedUser.fill(0)
+    creds.encryptedPassword.fill(0)
+  }
   const accrdb = buildAccrdb(
     {
       rdbnam: options.database,
@@ -94,7 +100,11 @@ export async function handshake(
     expectReply(secchkReplies!, CP.SECCHKRM, ctx('checking credentials', codec)),
   )
   if (check.secchkcd !== 0) throw authError(check.secchkcd)
-  const accessCtx = ctx(`accessing database ${options.database}`, codec)
+  // An SQLCARD explaining a failed ACCRDB comes in the server's own byte order.
+  const accessCtx = ctx(`accessing database ${options.database}`, codec, {
+    littleEndian: classIsLittleEndian(attrs.srvclsnm),
+    codec: getCodec(TYPDEFOVR.sbc),
+  })
   const accrdbReply = parseAccrdbrm(expectReply(accrdbReplies!, CP.ACCRDBRM, accessCtx), codec)
   return buildServerProfile(attrs, accrdbReply, codec.ccsid)
 }
@@ -112,9 +122,10 @@ interface Security {
 async function exchangeAttributes(
   exchange: Exchange,
   options: NormalizedOptions,
+  trace: (message: string) => void,
 ): Promise<Security> {
   const ebcdic = getCodec(DDM_DEFAULT_CCSID)
-  let secmec = firstSecMec(options.securityMechanism, options.ssl !== false)
+  let secmec = firstSecMec(options.securityMechanism, verifiedTls(options))
   let keys = keyAgreement(secmec)
   const accsec = (codec: Codec) =>
     buildAccsec({ secmec, rdbnam: options.database, sectkn: keys?.publicKey }, codec)
@@ -130,6 +141,10 @@ async function exchangeAttributes(
   let accepted = parseAccsecrd(expectReply(accsecReplies!, CP.ACCSECRD, securityCtx))
   if (!accepts(accepted, secmec)) {
     secmec = fallbackSecMec(options.securityMechanism, secmec, accepted.secmec)
+    trace(`server refused security mechanism; using ${secMecName(secmec)}`)
+    if (secmec === SecMec.USRIDPWD && !verifiedTls(options)) {
+      trace('the password is sent in clear text: use TLS to protect it')
+    }
     keys = keyAgreement(secmec)
     const [retry] = await exchange([accsec(codec)])
     accepted = parseAccsecrd(expectReply(retry!, CP.ACCSECRD, securityCtx))
@@ -149,12 +164,21 @@ function excsatRequest(options: NormalizedOptions): ExcsatRequest {
   }
 }
 
+/** TLS that checks the server certificate. Without the check, a password in it is not safe. */
+function verifiedTls(options: NormalizedOptions): boolean {
+  return options.ssl !== false && options.ssl.rejectUnauthorized !== false
+}
+
 function keyAgreement(secmec: ImplementedSecMec): EusridpwdKeyAgreement | undefined {
   return secmec === SecMec.EUSRIDPWD ? new EusridpwdKeyAgreement() : undefined
 }
 
-function ctx(context: string, codec: Codec): ExpectReplyOptions {
-  return { context, codec, sqlcard: ACCRDB_SQLCARD }
+function ctx(
+  context: string,
+  codec: Codec,
+  sqlcard: SqlcardOptions = { littleEndian: true, codec: getCodec(TYPDEFOVR.sbc) },
+): ExpectReplyOptions {
+  return { context, codec, sqlcard }
 }
 
 /** The server took `secmec`: it lists it and reports no security problem. */

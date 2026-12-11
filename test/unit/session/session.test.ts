@@ -92,9 +92,7 @@ describe('Session', () => {
     expect(server.transport.closed).toBe(true)
     await expect(session.request([entry()])).rejects.toMatchObject({ code: 'CLOSED' })
     await session.close()
-    let notified = false
-    session.onClose(() => (notified = true))
-    expect(notified).toBe(true)
+    await new Promise((resolve) => session.onClose(resolve))
   })
 
   it('times out a handshake the server never answers', async () => {
@@ -126,5 +124,67 @@ describe('Session', () => {
     expect(err).toMatchObject({ name: 'Db2ReplyError', reply: 'MGRLVLRM' })
     // The reply arrived chained after the EXCSATRD: check it was the second request's.
     expect(readDdmObjects(decodeDssFrames(excsatrd)[0]!.payload)[0]!.codePoint).toBe(CP.EXCSATRD)
+  })
+
+  it('fails an idle session when the server disconnects', async () => {
+    const { server, session } = await connected()
+    const closed = new Promise<Error | undefined>((resolve) => session.onClose(resolve))
+    server.peer.end()
+    expect(await closed).toMatchObject({ code: 'CLOSED_BY_SERVER' })
+    expect(session.state).toBe('failed')
+  })
+
+  it('keeps the real error when an onClose listener throws', async () => {
+    const { server, session } = await connected([{ commands: [CP.RDBCMM], replies: [] }])
+    session.onClose(() => {
+      throw new Error('listener bug')
+    })
+    const second = new Promise((resolve) => session.onClose(resolve))
+    const pending = session.request([entry()])
+    await new Promise((r) => setImmediate(r))
+    const unhandled = new Promise((resolve) => process.once('uncaughtException', resolve))
+    server.peer.end()
+    await expect(pending).rejects.toBeInstanceOf(Db2ConnectionError)
+    await second
+    expect(await unhandled).toMatchObject({ message: 'listener bug' })
+  })
+
+  it('rejects a queued request as soon as its signal aborts', async () => {
+    const { session } = await connected([{ commands: [CP.RDBCMM], replies: [] }])
+    void session.request([entry()]).catch(() => {})
+    const controller = new AbortController()
+    const queued = session.request([entry()], { signal: controller.signal })
+    controller.abort(new Error('gave up'))
+    await expect(queued).rejects.toThrow('gave up')
+    session.destroy()
+  })
+
+  it('maps an abort with a non-Error reason during the handshake to CONNECT_ABORTED', async () => {
+    const server = scriptedServer([{ commands: [CP.EXCSAT, CP.ACCSEC], replies: [] }])
+    const controller = new AbortController()
+    const opening = Session.open(server.transport, {
+      ...options,
+      signal: controller.signal,
+    } as typeof options)
+    await new Promise((r) => setImmediate(r))
+    controller.abort('user cancelled')
+    await expect(opening).rejects.toMatchObject({ code: 'CONNECT_ABORTED' })
+  })
+
+  it('refuses a chain that expects no reply without breaking the session', async () => {
+    const { server, session } = await connected()
+    await expect(
+      session.request([{ type: DssType.REQUEST_NO_REPLY, payload: command() }]),
+    ).rejects.toThrow(RangeError)
+    expect(session.state).toBe('ready')
+    expect(server.sent).toHaveLength(2)
+  })
+
+  it('drops the connection when close() times out waiting for a request', async () => {
+    const { session } = await connected([{ commands: [CP.RDBCMM], replies: [] }])
+    const pending = session.request([entry()])
+    await session.close({ timeout: 10 })
+    await expect(pending).rejects.toMatchObject({ code: 'CLOSED' })
+    expect(session.state).toBe('failed')
   })
 })
