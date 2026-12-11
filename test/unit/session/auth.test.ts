@@ -12,7 +12,10 @@ import {
   desCbcEncrypt,
   nextProposal,
   proposals,
+  readAccsecReply,
 } from '../../../src/session/auth'
+import { CP, readDdmObject } from '../../../src/protocol/ddm'
+import { ddm, hex } from '../../helpers/ddm-build'
 import type { MechanismOptions } from '../../../src/session/auth'
 
 const PRIME = 0xc62112d73ee613f0947ab31f0f6846a1bff5b3a4ca0d60bc1e4c7a0d8c16b3e3n
@@ -152,6 +155,7 @@ describe('EUSRIDPWD with AES', () => {
   })
 })
 
+const one = (bytes: Buffer) => readDdmObject(bytes, 0)
 const opts = (
   securityMechanism: MechanismOptions['securityMechanism'] = 'auto',
   encryptionAlgorithm: MechanismOptions['encryptionAlgorithm'] = 'auto',
@@ -172,7 +176,9 @@ describe('security mechanism choice', () => {
     expect(proposals(opts('USRIDPWD'), false).map(label)).toEqual(['clear'])
     expect(proposals(opts('EUSRIDPWD'), true).map(label)).toEqual(['aes', 'des'])
     expect(proposals(opts('EUSRIDPWD', 'DES'), false).map(label)).toEqual(['des'])
-    expect(proposals(opts('auto', 'AES'), false).map(label)).toEqual(['aes', 'clear'])
+    // A chosen cipher means encrypt: no clear text outside TLS.
+    expect(proposals(opts('auto', 'AES'), false).map(label)).toEqual(['aes'])
+    expect(proposals(opts('auto', 'DES'), true).map(label)).toEqual(['clear', 'des'])
   })
 
   it('accepts a reply only when it names the mechanism and the cipher', () => {
@@ -184,6 +190,27 @@ describe('security mechanism choice', () => {
     expect(accepts(reply([9]), des!)).toBe(true)
     expect(accepts(reply([7, 9, 10], [2], 0x1b), des!)).toBe(false)
     expect(accepts(reply([3]), clear!)).toBe(true)
+    // The server's key must be the size of the group proposed.
+    const withToken = (n: number): AccsecReply => ({ ...reply([9], [2]), sectkn: Buffer.alloc(n) })
+    expect(accepts(withToken(64), aes!)).toBe(true)
+    expect(accepts(withToken(32), aes!)).toBe(false)
+    expect(accepts({ ...reply([9]), sectkn: Buffer.alloc(32) }, des!)).toBe(true)
+  })
+
+  it('reads a parameter error to an ACCSEC with ENCALG as a refusal', () => {
+    const all = proposals(opts(), false)
+    const svrcod = ddm(CP.SVRCOD, hex('0008'))
+    const prmnsprm = [one(ddm(CP.PRMNSPRM, svrcod, ddm(CP.CODPNT, hex('1909'))))]
+    const ctx = {
+      context: 'negotiating security',
+      codec: getCodec(500),
+      sqlcard: { littleEndian: true, codec: getCodec(1208) },
+    }
+    const refusal = readAccsecReply(prmnsprm, all[0]!, all, ctx)
+    expect(refusal).toMatchObject({ secmec: [9, 3], encalg: undefined, secchkcd: 1 })
+    expect(label(nextProposal(all, [all[0]!], refusal))).toBe('des')
+    // Without ENCALG in the ACCSEC, the error stands.
+    expect(() => readAccsecReply(prmnsprm, all[1]!, all, ctx)).toThrow(/PRMNSPRM/)
   })
 
   it('follows the server in auto mode, cipher included', () => {
@@ -207,5 +234,8 @@ describe('security mechanism choice', () => {
     )
     const auto = proposals(opts(), false)
     expect(() => nextProposal(auto, auto.slice(0, 1), reply([11]))).toThrow(/KERSEC/)
+    // A server without ENCALG uses DES, and the error says so.
+    const aes = proposals(opts('EUSRIDPWD', 'AES'), false)
+    expect(() => nextProposal(aes, aes, reply([9]))).toThrow(/server supports DES \(1\)/)
   })
 })

@@ -200,6 +200,9 @@ describe('normalizeOptions session settings', () => {
     expect(() =>
       normalizeOptions({ ...base, encryptionAlgorithm: 'aes' as unknown as 'AES' }),
     ).toThrow(/encryptionAlgorithm must be one of auto, AES, DES/)
+    expect(() =>
+      normalizeOptions({ ...base, securityMechanism: 'USRIDPWD', encryptionAlgorithm: 'AES' }),
+    ).toThrow(/needs securityMechanism EUSRIDPWD/)
   })
 
   it('takes another package collection, from options or CURRENTPACKAGESET', () => {

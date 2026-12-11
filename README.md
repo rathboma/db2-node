@@ -265,7 +265,13 @@ A `Session` is one authenticated DRDA conversation on one socket.
   TCP (or TLS with `rejectUnauthorized: false`) and USRIDPWD inside verified
   TLS, then follows the mechanism list the server sends back when it refuses.
   EUSRIDPWD tries AES before DES (`encryptionAlgorithm: 'auto'`) and moves to
-  DES only when the server refuses AES; `'AES'` or `'DES'` pins the cipher.
+  DES only when the server refuses AES; `'AES'` or `'DES'` pins the cipher,
+  and then `auto` never falls back to clear text outside TLS. A server that
+  answers an ACCSEC carrying `ENCALG` with a parameter error (one that does
+  not know it) is asked again without it, with DES. A server that ignores
+  `ENCALG` and answers with a 32-byte DES key also gets a second ACCSEC, since
+  the driver's AES key pair cannot be reused; this is not checked against
+  such a server.
   Db2's default `AUTHENTICATION=SERVER` refuses EUSRIDPWD, so `auto` on plain
   TCP then sends the password in clear text, as IBM's own clients do; the
   trace says so. Use TLS to protect it. An explicitly chosen mechanism is

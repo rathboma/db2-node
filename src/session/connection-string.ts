@@ -115,9 +115,9 @@ function parseAuthentication(
 ): Pick<ConnectOptions, 'securityMechanism' | 'encryptionAlgorithm'> {
   switch (value.toUpperCase()) {
     case 'SERVER':
-      return { securityMechanism: 'USRIDPWD' }
+      return { securityMechanism: 'USRIDPWD', encryptionAlgorithm: undefined }
     case 'SERVER_ENCRYPT':
-      return { securityMechanism: 'EUSRIDPWD' }
+      return { securityMechanism: 'EUSRIDPWD', encryptionAlgorithm: undefined }
     case 'SERVER_ENCRYPT_AES':
       return { securityMechanism: 'EUSRIDPWD', encryptionAlgorithm: 'AES' }
     default:

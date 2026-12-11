@@ -9,7 +9,6 @@ import type { Codec } from '../encoding'
 import { CP } from '../protocol/ddm'
 import type { DdmObject } from '../protocol/ddm'
 import {
-  EncAlg,
   SecMec,
   authError,
   encAlgName,
@@ -20,7 +19,6 @@ import {
   buildSecchk,
   expectReply,
   parseAccrdbrm,
-  parseAccsecrd,
   parseExcsatrd,
   parseSecchkrm,
 } from '../protocol/commands'
@@ -32,7 +30,14 @@ import type {
   ServerAttributes,
 } from '../protocol/commands'
 import type { SqlcardOptions } from '../protocol/sql'
-import { EusridpwdKeyAgreement, accepts, nextProposal, proposals } from './auth'
+import {
+  EusridpwdKeyAgreement,
+  accepts,
+  nextProposal,
+  proposals,
+  readAccsecReply,
+  sendsEncalg,
+} from './auth'
 import type { Proposal } from './auth'
 import { newCorrelationToken } from './correlation-token'
 import type { NormalizedOptions } from './options'
@@ -137,7 +142,10 @@ async function exchangeAttributes(
         rdbnam: options.database,
         sectkn: keys?.publicKey,
         // DES is what a server assumes without ENCALG, and older servers may not know it.
-        encalg: keys && keys.algorithm !== EncAlg.DES ? keys.algorithm : undefined,
+        encalg:
+          proposal.secmec === SecMec.EUSRIDPWD && sendsEncalg(proposal)
+            ? proposal.encalg
+            : undefined,
       },
       codec,
     )
@@ -150,19 +158,20 @@ async function exchangeAttributes(
   )
   const codec = getCodec(negotiatedDdmCcsid(attrs.managers.get(CP.UNICODEMGR)))
   const securityCtx = ctx('negotiating security', codec)
-  let accepted = parseAccsecrd(expectReply(accsecReplies!, CP.ACCSECRD, securityCtx))
+  const read = (replies: DdmObject[]) => readAccsecReply(replies, proposal, candidates, securityCtx)
+  let accepted = read(accsecReplies!)
   // Each refusal moves to a proposal not tried yet, so this ends.
   const tried = [proposal]
   while (!accepts(accepted, proposal)) {
     proposal = nextProposal(candidates, tried, accepted)
     tried.push(proposal)
-    trace(`server refused the security mechanism; using ${describe(proposal)}`)
+    trace(`server refused the security mechanism or cipher; using ${describe(proposal)}`)
     if (proposal.secmec === SecMec.USRIDPWD && !verifiedTls(options)) {
       trace('the password is sent in clear text: use TLS to protect it')
     }
     keys = keyAgreement(proposal)
     const [retry] = await exchange([accsec(codec)])
-    accepted = parseAccsecrd(expectReply(retry!, CP.ACCSECRD, securityCtx))
+    accepted = read(retry!)
   }
   return { attrs, codec, proposal, keys, accepted }
 }

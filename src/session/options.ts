@@ -186,6 +186,9 @@ function security(
   if (!ALGORITHMS.includes(encryptionAlgorithm)) {
     throw new RangeError(`encryptionAlgorithm must be one of ${ALGORITHMS.join(', ')}`)
   }
+  if (securityMechanism === 'USRIDPWD' && encryptionAlgorithm !== 'auto') {
+    throw new RangeError('encryptionAlgorithm needs securityMechanism EUSRIDPWD or auto')
+  }
   return { securityMechanism, encryptionAlgorithm }
 }
 
