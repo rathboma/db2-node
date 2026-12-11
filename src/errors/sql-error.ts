@@ -95,6 +95,11 @@ export class Db2SqlError extends Db2Error {
   readonly sqlerrd: number[]
   readonly reply: string | undefined
   readonly severity: number | undefined
+  /**
+   * The server's message text (ConnectOptions.serverMessages), e.g.
+   * `SQL0204N "X.Y" is an undefined name.`; it is then the message too.
+   */
+  serverMessage: string | undefined
 
   constructor(options: SqlErrorOptions) {
     super(sqlErrorMessage(options), options)

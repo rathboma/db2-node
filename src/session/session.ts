@@ -105,10 +105,14 @@ export class Session {
       throw error
     }
     session.autocommit = options.autocommit
+    session.serverMessages = options.serverMessages
     session.isolation = options.isolation
     session.stateValue = 'ready'
     return session
   }
+
+  /** Look up the server's text for SQL errors (ConnectOptions.serverMessages). */
+  serverMessages = false
 
   /** Commit after every statement; see TransactionState.autocommit. */
   get autocommit(): boolean {

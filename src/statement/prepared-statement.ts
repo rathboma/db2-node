@@ -14,6 +14,8 @@ import type { PackageSection, SectionTarget } from '../protocol/commands'
 import type { ColumnDescriptor, SqlCa } from '../protocol/sql'
 import { replyGroups } from '../session'
 import type { RequestOptions, Session } from '../session'
+import { runBatch } from './batch'
+import type { BatchOptions, BatchResult } from './batch'
 import { looksLikeCall, runCall } from './call'
 import type { CallOptions, CallResult } from './call'
 import { Cursor } from './cursor'
@@ -139,6 +141,23 @@ export class PreparedStatement {
       const options = { ...this.session.sql.reply, context: 'executing SQL' }
       return executeResult(expectSqlcard(replies, options))
     })
+  }
+
+  /**
+   * Run the statement once for each row of values, many rows per round
+   * trip. Throws Db2BatchError, with the counts of the rows that ran, if
+   * any row fails; see runBatch for what was committed.
+   */
+  async executeBatch(
+    rows: readonly (readonly unknown[])[],
+    options: BatchOptions = {},
+  ): Promise<BatchResult> {
+    this.checkOpen()
+    if (this.isQuery || this.isCall) {
+      throw new Db2Error('executeBatch runs statements that return no rows, not queries or CALLs')
+    }
+    const target = sectionTarget(this.session, this.section)
+    return runBatch(this.session, target, this.parameters, rows, options)
   }
 
   /**

@@ -7,11 +7,15 @@ import {
   call,
   commit,
   execute,
+  executeBatch,
   query,
   rollback,
   setSpecialRegisters,
+  withServerMessage,
 } from '../statement'
 import type {
+  BatchOptions,
+  BatchResult,
   CallOptions,
   CallResult,
   ExecuteResult,
@@ -75,7 +79,8 @@ export class Connection {
   ): Promise<ExecuteResult> {
     try {
       const [values, options] = executeArgs(second, third)
-      return execute(sessionOf(this), sql, values, options)
+      const session = sessionOf(this)
+      return withServerMessage(session, () => execute(session, sql, values, options))
     } catch (err) {
       return Promise.reject(err)
     }
@@ -96,7 +101,27 @@ export class Connection {
   ): Promise<QueryResult> {
     try {
       const [values, options] = executeArgs(second, third)
-      return query(sessionOf(this), sql, values, options)
+      const session = sessionOf(this)
+      return withServerMessage(session, () => query(session, sql, values, options))
+    } catch (err) {
+      return Promise.reject(err)
+    }
+  }
+
+  /**
+   * Run a statement once for each row of values (`INSERT ... VALUES (?, ?)`
+   * with many rows), many rows per round trip. Resolves with each row's
+   * count; if rows fail, rejects with Db2BatchError. Under autocommit each
+   * round trip is committed, so rows before a failure stay.
+   */
+  executeBatch(
+    sql: string,
+    rows: readonly (readonly unknown[])[],
+    options: BatchOptions = {},
+  ): Promise<BatchResult> {
+    try {
+      const session = sessionOf(this)
+      return withServerMessage(session, () => executeBatch(session, sql, rows, options))
     } catch (err) {
       return Promise.reject(err)
     }
@@ -117,7 +142,8 @@ export class Connection {
   ): Promise<CallResult> {
     try {
       const [values, options] = executeArgs(second, third)
-      return call(sessionOf(this), sql, values, options)
+      const session = sessionOf(this)
+      return withServerMessage(session, () => call(session, sql, values, options))
     } catch (err) {
       return Promise.reject(err)
     }
@@ -128,7 +154,8 @@ export class Connection {
    * a package section on the server until `close()`.
    */
   prepare(sql: string, options: ExecuteOptions = {}): Promise<PreparedStatement> {
-    return PreparedStatement.prepare(sessionOf(this), sql, options)
+    const session = sessionOf(this)
+    return withServerMessage(session, () => PreparedStatement.prepare(session, sql, options))
   }
 
   /**

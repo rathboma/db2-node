@@ -1,7 +1,17 @@
 import { Db2Error, Db2SqlError } from '../errors'
 import type { IsolationLevel, Session } from '../session'
-import { call, commit, execute, query, rollback } from '../statement'
+import {
+  call,
+  commit,
+  execute,
+  executeBatch,
+  query,
+  rollback,
+  withServerMessage,
+} from '../statement'
 import type {
+  BatchOptions,
+  BatchResult,
   CallOptions,
   CallResult,
   ExecuteResult,
@@ -64,6 +74,15 @@ export class Transaction {
     })
   }
 
+  /** Run a statement once per row of values, in this transaction; see Connection.executeBatch. */
+  executeBatch(
+    sql: string,
+    rows: readonly (readonly unknown[])[],
+    options: BatchOptions = {},
+  ): Promise<BatchResult> {
+    return this.track(() => executeBatch(this.session, sql, rows, options))
+  }
+
   /** Call a stored procedure in this transaction; see Connection.call. */
   call(sql: string, options?: CallOptions): Promise<CallResult>
   call(sql: string, values: readonly unknown[], options?: CallOptions): Promise<CallResult>
@@ -82,7 +101,7 @@ export class Transaction {
     let running: Promise<T>
     try {
       this.checkUsable()
-      running = run()
+      running = withServerMessage(this.session, run)
     } catch (err) {
       return Promise.reject(err)
     }

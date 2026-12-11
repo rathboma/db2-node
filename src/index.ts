@@ -4,6 +4,8 @@ export type { TraceOption, TraceSink } from './trace'
 export { Connection, Transaction, connect } from './client'
 export type { ExecuteOptions, TransactionOptions } from './client'
 export type {
+  BatchOptions,
+  BatchResult,
   CallOptions,
   CallResult,
   Cursor,
@@ -28,6 +30,7 @@ export type {
 export type { TlsOptions } from './transport'
 export {
   Db2AuthenticationError,
+  Db2BatchError,
   Db2ConnectionError,
   Db2Error,
   Db2ProtocolError,
@@ -36,6 +39,6 @@ export {
   EncodingError,
   UnsupportedCcsidError,
 } from './errors'
-export type { AuthErrorCode, ConnectionErrorCode, SqlErrorCode } from './errors'
+export type { AuthErrorCode, BatchRowError, ConnectionErrorCode, SqlErrorCode } from './errors'
 export { TypedParameter, typed } from './types'
 export type { ParameterTypeName, TypeOptions, TypedOptions } from './types'

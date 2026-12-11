@@ -4,6 +4,7 @@ import { buildOpnqry, buildPrpsqlstt } from '../protocol/commands'
 import type { ColumnDescriptor } from '../protocol/sql'
 import { replyGroups } from '../session'
 import type { RequestOptions, Session } from '../session'
+import type { BatchOptions, BatchResult } from './batch'
 import { looksLikeCall } from './call'
 import type { CallOptions, CallResult, ResultSet } from './call'
 import { Cursor } from './cursor'
@@ -119,6 +120,22 @@ export async function execute(
   const stmt = await PreparedStatement.prepare(session, sql, options)
   try {
     const result = await stmt.execute(values, options)
+    return { ...result, warnings: [...stmt.warnings, ...result.warnings] }
+  } finally {
+    await stmt.close().catch(() => {})
+  }
+}
+
+/** Prepare `sql` and run it once per row of values. */
+export async function executeBatch(
+  session: Session,
+  sql: string,
+  rows: readonly (readonly unknown[])[],
+  options: BatchOptions = {},
+): Promise<BatchResult> {
+  const stmt = await PreparedStatement.prepare(session, sql, options)
+  try {
+    const result = await stmt.executeBatch(rows, options)
     return { ...result, warnings: [...stmt.warnings, ...result.warnings] }
   } finally {
     await stmt.close().catch(() => {})

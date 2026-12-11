@@ -46,6 +46,12 @@ export interface ConnectOptions {
   currentPath?: readonly string[]
   /** Client information the server shows in monitoring (`MON_GET_CONNECTION`). */
   clientInfo?: ClientInfo
+  /**
+   * Replace the message of a Db2SqlError with the server's message text
+   * (SYSPROC.SQLERRM, one extra round trip per error), as the Db2 CLP
+   * shows it. Default false: a message built from the SQLCODE and tokens.
+   */
+  serverMessages?: boolean
 }
 
 /**
@@ -172,8 +178,11 @@ function requireString(value: unknown, name: string): string {
 function sessionSettings(options: ConnectOptions) {
   const autocommit = options.autocommit ?? true
   if (typeof autocommit !== 'boolean') throw new TypeError('autocommit must be a boolean')
+  const serverMessages = options.serverMessages ?? false
+  if (typeof serverMessages !== 'boolean') throw new TypeError('serverMessages must be a boolean')
   return {
     autocommit,
+    serverMessages,
     isolation: checkIsolation(options.isolation ?? 'CS'),
     currentSchema: checkSchema(options.currentSchema),
     currentPath: checkPath(options.currentPath),
