@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Db2Error } from '../../../src/errors'
-import { DEFAULT_PACKAGES, SectionPool } from '../../../src/session'
+import { DEFAULT_PACKAGES, SectionPool, packagesIn } from '../../../src/session'
 
 const small = { ...DEFAULT_PACKAGES, packages: ['SYSSH200', 'SYSSH201'], sectionsPerPackage: 3 }
 
@@ -94,5 +94,16 @@ describe('SectionPool isolation', () => {
     expect(() => pool.release({ ...s, packageId: 'SYSLH200' })).toThrow(/not in use/)
     pool.release({ ...s, packageId: 'SYSSH400' })
     expect(pool.inUse).toBe(0)
+  })
+})
+
+describe('packagesIn', () => {
+  it('uses the default packages in another collection', () => {
+    const pool = new SectionPool(packagesIn('DRDA1'))
+    expect(pool.acquire()).toMatchObject({
+      collection: 'DRDA1',
+      packageId: 'SYSSH200',
+      consistencyToken: 'SYSLVL01',
+    })
   })
 })

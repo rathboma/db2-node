@@ -3,7 +3,7 @@ import type { TraceOption } from '../trace'
 import type { TlsOptions } from '../transport'
 import { checkTypeOptions } from '../types'
 import type { TypeOptions } from '../types'
-import { checkIsolation } from './sections'
+import { DEFAULT_PACKAGES, checkIsolation } from './sections'
 import type { IsolationLevel } from './sections'
 
 /** How credentials are sent. */
@@ -53,6 +53,12 @@ export interface ConnectOptions {
    * (BIGINT, DECIMAL/DECFLOAT, dates). A query's own `types` win field by field.
    */
   types?: Partial<TypeOptions>
+  /**
+   * Collection (schema) of the dynamic SQL packages `SYSSHxyy`, exactly as
+   * stored. Default `NULLID`. Db2 for z/OS and IBM i sites often bind them
+   * into their own collection; CLI keyword `CURRENTPACKAGESET`.
+   */
+  packageCollection?: string
 }
 
 /**
@@ -186,7 +192,18 @@ function sessionSettings(options: ConnectOptions) {
     currentPath: checkPath(options.currentPath),
     clientInfo: checkClientInfo(options.clientInfo),
     types: checkTypeOptions(options.types),
+    packageCollection: checkCollection(options.packageCollection),
   }
+}
+
+/** PKGNAMCSN in its fixed form holds an 18-byte collection name. */
+function checkCollection(collection: unknown): string {
+  if (collection === undefined) return DEFAULT_PACKAGES.collection
+  if (typeof collection !== 'string' || collection.trim() === '')
+    throw new TypeError('packageCollection must be a non-empty string')
+  if (collection.length > MAX_NAME)
+    throw new RangeError(`packageCollection is longer than ${MAX_NAME} characters`)
+  return collection
 }
 
 function optionalString(value: unknown, name: string): string | undefined {

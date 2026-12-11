@@ -33,6 +33,17 @@ describe('dates and times', () => {
     expect(decodeTimestamp('2024-02-29-13.45.30', 'string')).toBe('2024-02-29 13:45:30')
   })
 
+  it('reads the USA, EUR and JIS formats a z/OS or IBM i server may send', () => {
+    expect(decodeDate('02/29/2024', 'string')).toBe('2024-02-29')
+    expect(decodeDate('29.02.2024', 'string')).toBe('2024-02-29')
+    expect(decodeDate('29.02.2024', 'date')).toEqual(new Date(2024, 1, 29))
+    expect(decodeTime('13:45:30')).toBe('13:45:30')
+    expect(decodeTime('01:45 PM')).toBe('13:45:00')
+    expect(decodeTime('12:05 AM')).toBe('00:05:00')
+    expect(decodeTime('12:05 PM')).toBe('12:05:00')
+    expect(decodeTime('00:00 AM')).toBe('00:00:00')
+  })
+
   it('decodes to local Dates on request', () => {
     expect(decodeDate('2024-02-29', 'date')).toEqual(new Date(2024, 1, 29))
     expect(decodeTimestamp('2024-02-29-13.45.30.123999', 'date')).toEqual(

@@ -3,7 +3,6 @@ import type { Connection } from '../../../src'
 import { getDb2Server } from '../harness/server'
 import { sessionOf } from '../../../src/client/connection'
 import { Db2Error } from '../../../src/errors'
-import { getCodec } from '../../../src/encoding'
 import { writePkgnamcsn, sqlError } from '../../../src/protocol/commands'
 import { CP, DdmWriter, parameterMap, readU64 } from '../../../src/protocol/ddm'
 import type { DdmObject } from '../../../src/protocol/ddm'
@@ -83,7 +82,6 @@ async function run(
 ): Promise<RawResult> {
   const session = sessionOf(conn)
   const ctx = session.sql
-  const server = session.server
   const section = session.sections.acquire()
   const pkg = (w: DdmWriter) => writePkgnamcsn(w, ctx.rdbnam, section, ctx.ddmCodec)
   const sqlcaOptions = ctx.reply.sqlcard
@@ -120,9 +118,11 @@ async function run(
     const columns = descriptors(prepared!)
     const paramDescs = descriptors(described!)
 
-    const { sqldta, extdta } = encodeSqldta(params, paramDescs.length ? paramDescs : undefined, {
-      littleEndian: server.littleEndian,
-    })
+    const { sqldta, extdta } = encodeSqldta(
+      params,
+      paramDescs.length ? paramDescs : undefined,
+      session.sql.parameters,
+    )
     const withData = params.length > 0 ? [obj(sqldta), ...extdta.map(obj)] : []
     if (mode === 'execute') {
       const exec = new DdmWriter().begin(CP.EXCSQLSTT)
@@ -149,7 +149,6 @@ async function fetchAll(
   { blockSize = QRYBLKSZ, ...types }: RawOptions,
 ): Promise<RawResult> {
   const ctx = session.sql
-  const server = session.server
   const open = new DdmWriter().begin(CP.OPNQRY)
   pkg(open).paramU32(CP.QRYBLKSZ, blockSize).paramU8(CP.QRYCLSIMP, 1)
   let [replies] = replyGroups(
@@ -159,9 +158,7 @@ async function fetchAll(
   const descriptor = replies!.filter((o) => o.codePoint === CP.QRYDSC)
   if (descriptor.length === 0) checkSqlcard(replies!, ctx.reply.sqlcard)
   const decoder = new RowDecoder(parseRowDescriptor(descriptor.map((o) => o.data)), {
-    littleEndian: server.littleEndian,
-    ccsids: server.ccsids,
-    sqlcaCodec: getCodec(server.ccsids.sbc ?? 1208),
+    ...ctx.rows,
     types,
   })
   const rows: Row[] = []

@@ -27,3 +27,4 @@ export {
 export { toBytes, toText } from './binary'
 export { TypedParameter, typed } from './parameter'
 export type { ParameterTypeName, TypedOptions } from './parameter'
+export { decodeHexFloat, decodeHexReal, encodeHexFloat } from './hex-float'

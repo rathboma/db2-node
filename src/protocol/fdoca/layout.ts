@@ -19,6 +19,11 @@ export interface FieldDescriptor {
   precision: number
   /** DECIMAL and ZDECIMAL: fraction digits (the length's second byte). */
   scale: number
+  /**
+   * CCSID of this field's character data when a late descriptor (SDA) gave
+   * it one that differs from the session's; unset otherwise.
+   */
+  ccsid?: number
 }
 
 /** The fields of one row, in order. */

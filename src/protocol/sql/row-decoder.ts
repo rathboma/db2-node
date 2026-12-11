@@ -10,6 +10,8 @@ import type { SqlCa } from './sqlcard'
 export interface RowDecoderOptions {
   /** Numbers are little-endian (TYPDEFNAM QTDSQLX86). */
   littleEndian: boolean
+  /** REAL and DOUBLE are System/370 hexadecimal floats (TYPDEFNAM QTDSQL370). Default false. */
+  hexFloat?: boolean
   /** Character CCSIDs of the session (ACCRDBRM TYPDEFOVR). */
   ccsids: SessionCcsids
   /** Codec for the row SQLCA's character fields: the SBC CCSID's. */
@@ -56,6 +58,7 @@ export class RowDecoder {
   ) {
     this.ctx = {
       littleEndian: options.littleEndian,
+      hexFloat: options.hexFloat ?? false,
       ccsids: options.ccsids,
       types: typeOptions(options.types),
     }

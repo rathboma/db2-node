@@ -316,11 +316,9 @@ export class Cursor<T extends ResultRow = ResultRow> implements AsyncIterable<T>
   }
 
   private makeDecoder(parts: Uint8Array[]): RowDecoder {
-    const { server } = this.session
+    // The server's representation: byte order, float format and CCSIDs.
     return new RowDecoder(parseRowDescriptor(parts), {
-      littleEndian: server.littleEndian,
-      ccsids: server.ccsids,
-      sqlcaCodec: this.session.sql.reply.sqlcard.codec,
+      ...this.session.sql.rows,
       types: typeOptions(this.session.types, this.options.types),
     })
   }

@@ -184,7 +184,19 @@ describe('normalizeOptions session settings', () => {
       currentSchema: undefined,
       currentPath: undefined,
       clientInfo: undefined,
+      packageCollection: 'NULLID',
     })
+  })
+
+  it('takes another package collection, from options or CURRENTPACKAGESET', () => {
+    expect(normalizeOptions({ ...base, packageCollection: 'MYCOLL' }).packageCollection).toBe(
+      'MYCOLL',
+    )
+    expect(parseConnectionString('CURRENTPACKAGESET=drda1').packageCollection).toBe('DRDA1')
+    expect(() => normalizeOptions({ ...base, packageCollection: '' })).toThrow(TypeError)
+    expect(() => normalizeOptions({ ...base, packageCollection: 'X'.repeat(19) })).toThrow(
+      RangeError,
+    )
   })
 
   it('keeps settings that are given and copies the path', () => {

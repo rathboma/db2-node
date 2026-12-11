@@ -34,6 +34,22 @@ describe('generated code page tables', () => {
     [923, [0xa4, 0xa6, 0xbc], '€ŠŒ'],
     [1250, [0x8a, 0x9a, 0xa5], 'ŠšĄ'],
     [1251, [0xc0, 0xe0, 0x88], 'Аа€'],
+    // National EBCDIC code pages (z/OS, IBM i), from IBM's published charts.
+    [273, [0x4a, 0x5a, 0xa1, 0xd0], 'ÄÜßü'],
+    [278, [0x5b, 0x7b, 0x7c], 'ÅÄÖ'],
+    [280, [0x4a, 0x5a, 0x7b], '°é£'],
+    [284, [0x4a, 0x5a, 0x7b], '[]Ñ'],
+    [285, [0x4a, 0x5b, 0xb1], '$£['],
+    [1140, [0x9f, 0xc1], '€A'],
+    [1141, [0x9f, 0x4a], '€Ä'],
+    [1142, [0x5a, 0x5b], '€Å'],
+    [1143, [0x5a, 0x5b], '€Å'],
+    [1144, [0x9f, 0x7b], '€£'],
+    [1145, [0x9f, 0x7b], '€Ñ'],
+    [1146, [0x9f, 0x5b], '€£'],
+    [1147, [0x9f, 0x7b], '€£'],
+    [1148, [0x9f, 0x4a], '€['],
+    [1149, [0x9f, 0x5f], '€Ö'],
   ])('CCSID %i decodes %j as %s and back', (ccsid, bytes, text) => {
     const codec = getCodec(ccsid)
     expect(codec.decode(Buffer.from(bytes))).toBe(text)

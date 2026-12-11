@@ -51,7 +51,8 @@
     "test:integration": "vitest run --config vitest.integration.config.ts",
     "fixtures:record": "vitest run --config vitest.record.config.ts",
     "docs": "typedoc",
-    "release:check": "node scripts/release-check.mjs"
+    "release:check": "node scripts/release-check.mjs",
+    "test:remote": "vitest run --config vitest.remote.config.ts"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
