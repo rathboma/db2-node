@@ -25,6 +25,21 @@ export interface Codec {
    * byte in single-byte code pages). Throws UnsupportedCcsidError if `canEncode` is false.
    */
   encode(text: string): Buffer
+  /**
+   * A decoder for data that arrives in pieces (a LOB read in chunks), for
+   * code pages where a character can span two pieces. Each call decodes one
+   * piece, keeping a cut character for the next; `final` flushes it.
+   * Codecs without one decode each piece on its own (single-byte pages).
+   */
+  streamDecoder?(): ChunkDecoder
+}
+
+/** Decodes successive pieces of one value; see `Codec.streamDecoder`. */
+export type ChunkDecoder = (bytes: Uint8Array, final: boolean) => string
+
+/** A piece-by-piece decoder for `codec`. */
+export function chunkDecoder(codec: Codec): ChunkDecoder {
+  return codec.streamDecoder?.() ?? ((bytes) => codec.decode(bytes))
 }
 
 /** Zero-copy Buffer view of `bytes[start, end)`. */

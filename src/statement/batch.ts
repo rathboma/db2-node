@@ -98,7 +98,10 @@ function chainRows(
     const row: ChainEntry[] = [{ type: DssType.REQUEST, payload: command }, ...data]
     row.at(-1)!.continueOnError = true
     entries.push(...row)
-    bytes += command.length + data.reduce((n, e) => n + e.payload.length, 0)
+    // A streamed LOB's size is unknown: end the round trip with its row.
+    bytes += data.some((e) => e.stream)
+      ? MAX_REQUEST_BYTES
+      : command.length + data.reduce((n, e) => n + e.payload.length, 0)
     count++
   }
   return { entries, count }

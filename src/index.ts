@@ -20,6 +20,8 @@ export type {
   CallResult,
   Cursor,
   ExecuteResult,
+  LobMode,
+  LobStream,
   ObjectRow,
   ObjectRowOptions,
   PreparedStatement,
@@ -69,4 +71,4 @@ export type {
 } from './errors'
 export type { BatchRowError } from './errors'
 export { TypedParameter, typed } from './types'
-export type { ParameterTypeName, TypeOptions, TypedOptions } from './types'
+export type { LobSource, ParameterTypeName, TypeOptions, TypedOptions } from './types'

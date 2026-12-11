@@ -33,9 +33,9 @@ export function parameterData(
   const sent = values.map((v, i) => (parameters[i]!.parameterMode === ParameterMode.OUT ? null : v))
   // The driver's own byte order (ACCRDB TYPDEFNAM), not the server's.
   const { sqldta, extdta } = encodeSqldta(sent, parameters, session.sql.parameters)
-  return [sqldta, ...extdta].map((payload) => ({
-    type: DssType.OBJECT,
-    payload,
-    sameCorrelator: true,
-  }))
+  return [sqldta, ...extdta].map((part) =>
+    Buffer.isBuffer(part)
+      ? { type: DssType.OBJECT, payload: part, sameCorrelator: true }
+      : { type: DssType.OBJECT, payload: part.prefix, stream: part.stream, sameCorrelator: true },
+  )
 }

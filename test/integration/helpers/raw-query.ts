@@ -123,7 +123,7 @@ async function run(
       paramDescs.length ? paramDescs : undefined,
       session.sql.parameters,
     )
-    const withData = params.length > 0 ? [obj(sqldta), ...extdta.map(obj)] : []
+    const withData = params.length > 0 ? [obj(sqldta), ...(extdta as Buffer[]).map(obj)] : []
     if (mode === 'execute') {
       const exec = new DdmWriter().begin(CP.EXCSQLSTT)
       pkg(exec)

@@ -7,12 +7,15 @@ import {
   UowDisposition,
   buildClsqry,
   buildCntqry,
+  buildGetnxtchk,
+  parseLobChunk,
   parseOpnqryrm,
   replyFailure,
   sqlError,
 } from '../protocol/commands'
 import type { BlockOptions, SectionTarget } from '../protocol/commands'
 import { parseRowDescriptor } from '../protocol/fdoca'
+import type { LobReference } from '../protocol/fdoca'
 import { RowDecoder, parseSqlcard } from '../protocol/sql'
 import { typeOptions } from '../types'
 import type { ColumnDescriptor, Row, SqlCa } from '../protocol/sql'
@@ -25,6 +28,8 @@ import type { SqlWarning } from './result'
 import { rowShaper } from './rows'
 import type { ResultRow } from './rows'
 import { checkEndUnitOfWork, commitEntry } from './unit-of-work'
+import { BlockLobs, lobExpired } from './lobs'
+import type { ChunkSource } from './lobs'
 
 /** SQLCODE +100: no more rows. */
 const NOT_FOUND = 100
@@ -41,11 +46,12 @@ const QUERY_ENDS = new Set<number>([CP.ENDQRYRM, CP.ABNUOWRM, CP.QRYNOPRM])
  * section is given back once the cursor is closed on the server (or the
  * session is gone).
  */
-export class Cursor<T = ResultRow> implements AsyncIterable<T> {
+export class Cursor<T = ResultRow> implements AsyncIterable<T>, ChunkSource {
   /** Warnings from opening and fetching (positive SQLCODEs). */
   readonly warnings: SqlWarning[] = []
   private readonly shape: (row: Row) => T
   private readonly blocks: BlockOptions
+  private readonly lobs: BlockLobs
   private decoder: RowDecoder | undefined
   private rows: Row[] = []
   private index = 0
@@ -73,6 +79,7 @@ export class Cursor<T = ResultRow> implements AsyncIterable<T> {
   ) {
     this.shape = rowShaper(columns, options.rowMode) as (row: Row) => T
     this.blocks = blockOptions(options)
+    this.lobs = new BlockLobs(this, options.lobs ?? 'buffer', session.sql.rows.ccsids)
     session.openStatements.add(this)
   }
 
@@ -93,6 +100,7 @@ export class Cursor<T = ResultRow> implements AsyncIterable<T> {
     const cursor = new Cursor(session, target, columns, options, onClose, commits)
     try {
       cursor.absorb(replies, 'opening the query')
+      await cursor.fillLobs()
       if (cursor.rows.length === 0 && cursor.pendingError) throw cursor.pendingError
     } catch (err) {
       await cursor.close().catch(() => {})
@@ -149,10 +157,22 @@ export class Cursor<T = ResultRow> implements AsyncIterable<T> {
    * Close the cursor: CLSQRY if it is still open on the server (plus RDBCMM
    * under autocommit), or just RDBCMM if fetches ran since the last commit.
    * Safe to call twice. No abort signal is used, so the server cursor is
-   * never left open behind a released section.
+   * never left open behind a released section. LOB streams being read are
+   * waited for first; `force` destroys them instead.
    */
-  close(): Promise<void> {
-    return this.serial(() => this.closeNow())
+  close(options: { force?: boolean } = {}): Promise<void> {
+    return this.serial(() => this.closeNow(options.force))
+  }
+
+  /** @internal One chunk of a LOB of the current block (GETNXTCHK). */
+  async readChunk(ref: LobReference, generation: number, maxBytes: number, first: boolean) {
+    if (generation !== this.lobs.generation || !this.serverOpen || this.closed) throw lobExpired()
+    const request = { instance: this.instance, reference: ref.reference, maxBytes, first }
+    const payload = buildGetnxtchk(this.target, request)
+    const [replies] = replyGroups(await this.session.request([{ type: DssType.REQUEST, payload }]))
+    this.noteEnd(replies!)
+    this.checkReplies(replies!, 'reading a LOB')
+    return parseLobChunk(replies!, ref.field.nullable)
   }
 
   /** Autocommit applies to this cursor's fetches and close. */
@@ -193,21 +213,25 @@ export class Cursor<T = ResultRow> implements AsyncIterable<T> {
   }
 
   private async fetch(options: RequestOptions) {
-    const payload = buildCntqry(this.target, this.instance, this.blocks)
     try {
+      // The server drops the current block's LOB references with CNTQRY.
+      await this.lobs.settle()
+      const payload = buildCntqry(this.target, this.instance, this.blocks)
       if (this.autocommit) this.uncommittedFetch = true
       const [replies] = replyGroups(
         await this.session.request([{ type: DssType.REQUEST, payload }], options),
       )
       this.absorb(replies!, 'fetching rows')
+      await this.fillLobs()
     } catch (err) {
       await this.closeNow().catch(() => {})
       throw err
     }
   }
 
-  private async closeNow(): Promise<void> {
+  private async closeNow(force = false): Promise<void> {
     if (this.closed) return
+    await this.lobs.settle(force)
     this.closed = true
     this.rows = []
     this.index = 0
@@ -265,13 +289,22 @@ export class Cursor<T = ResultRow> implements AsyncIterable<T> {
     }
   }
 
+  /** A reply that ends the query on the server: no more rows, nor LOB chunks. */
+  private noteEnd(replies: readonly DdmObject[]) {
+    if (!replies.some((o) => QUERY_ENDS.has(o.codePoint))) return
+    this.ended = true
+    this.serverOpen = false
+  }
+
+  /** Whole LOB values, or LOB streams, in place of the block's LOB cells. */
+  private async fillLobs() {
+    if (this.decoder) await this.lobs.fill(this.rows, this.decoder.layout.fields)
+  }
+
   /** Take in the replies to OPNQRY or CNTQRY: descriptor, rows, LOBs, end of data. */
   private absorb(replies: readonly DdmObject[], context: string) {
     if (replies.some((o) => o.codePoint === CP.OPNQRYRM)) this.opened = true
-    if (replies.some((o) => QUERY_ENDS.has(o.codePoint))) {
-      this.ended = true
-      this.serverOpen = false
-    }
+    this.noteEnd(replies)
     const failure = replyFailure(replies, { ...this.session.sql.reply, context })
     // A fetch that fails ends the query with ENDQRYRM (SVRCOD 8) and its SQLCA,
     // after the rows that were fine: those are read first.

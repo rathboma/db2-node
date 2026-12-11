@@ -27,7 +27,7 @@ function roundTrip(values: unknown[], described?: ColumnDescriptor[]) {
   })
   // FDODTA is a row without the row SQLCA: add a null one in front.
   decoder.pushQrydta(Buffer.concat([Buffer.of(0xff), fdodta!.data]))
-  for (const e of extdta) decoder.pushExtdta(readDdmObjects(e)[0]!.data)
+  for (const e of extdta as Buffer[]) decoder.pushExtdta(readDdmObjects(e)[0]!.data)
   decoder.finish()
   return decoder.takeRows()[0]
 }
@@ -49,7 +49,9 @@ describe('encodeSqldta', () => {
     ]
     const { sqldta, extdta } = encodeSqldta(values, described, le)
     expect(readDdmObjects(sqldta)[0]!.data).toEqual(sent(objects, CP.SQLDTA)[0])
-    expect(extdta.map((e) => readDdmObjects(e)[0]!.data)).toEqual(sent(objects, CP.EXTDTA))
+    expect((extdta as Buffer[]).map((e) => readDdmObjects(e)[0]!.data)).toEqual(
+      sent(objects, CP.EXTDTA),
+    )
   })
 
   it('round-trips values of every inferred type, nulls included', () => {

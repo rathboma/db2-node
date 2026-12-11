@@ -223,8 +223,10 @@ export class Connection {
   ): RowStream {
     let open: () => Promise<Cursor>
     let signal: AbortSignal | undefined
+    let lobStreams = false
     try {
       const [values, options] = executeArgs(second, third)
+      lobStreams = options.lobs === 'stream'
       const session = sessionOf(this)
       const request = requestOptions(options)
       signal = request.signal
@@ -232,7 +234,7 @@ export class Connection {
     } catch (err) {
       open = () => Promise.reject(err)
     }
-    return new RowStream(open, signal)
+    return new RowStream(open, signal, lobStreams)
   }
 
   /**

@@ -1,6 +1,6 @@
 import { LOB_PLACEHOLDER, fieldDescriptor } from '../fdoca'
 import type { FieldDescriptor } from '../fdoca'
-import { SqlType, TypedParameter, parseDecimal, timestampLength } from '../../types'
+import { SqlType, TypedParameter, isLobSource, parseDecimal, timestampLength } from '../../types'
 import type { ParameterTypeName } from '../../types'
 import type { ColumnDescriptor } from './sqldard'
 
@@ -19,8 +19,22 @@ const text = (bytes: number) =>
 const binary = (bytes: number) =>
   bytes > MAX_VARYING ? field(0xc8, LOB_LENGTH) : field(0x28, MAX_VARYING)
 
+/** A stream's length is unknown: it always goes as a LOB. */
 const byteLength = (v: unknown) =>
-  typeof v === 'string' ? Buffer.byteLength(v, 'utf8') : v instanceof Uint8Array ? v.length : 0
+  typeof v === 'string'
+    ? Buffer.byteLength(v, 'utf8')
+    : v instanceof Uint8Array
+      ? v.length
+      : isLobSource(v)
+        ? Infinity
+        : 0
+
+const LOB_TYPES: ReadonlySet<number> = new Set([
+  SqlType.BLOB,
+  SqlType.CLOB,
+  SqlType.DBCLOB,
+  SqlType.XML,
+])
 
 /**
  * The FD:OCA field to send a parameter as. A `typed()` value decides for
@@ -37,6 +51,9 @@ export function parameterField(value: unknown, described?: ColumnDescriptor): Fi
 }
 
 function describedField(d: ColumnDescriptor, value: unknown): FieldDescriptor | undefined {
+  if (isLobSource(value) && !LOB_TYPES.has(d.sqlType)) {
+    throw new TypeError(`a stream can only be sent to a LOB parameter, not ${d.typeName}`)
+  }
   switch (d.sqlType) {
     case SqlType.SMALLINT:
       return SMALLINT()
@@ -94,6 +111,8 @@ function inferredField(value: unknown): FieldDescriptor {
   if (value instanceof Uint8Array || value instanceof ArrayBuffer) {
     return binary(value instanceof ArrayBuffer ? value.byteLength : value.length)
   }
+  // A stream of unknown content: BLOB, unless typed('CLOB', ...) says otherwise.
+  if (isLobSource(value)) return binary(Infinity)
   // Strings, and null or undefined with nothing better to go on.
   return text(typeof value === 'string' ? byteLength(value) : 0)
 }
@@ -118,6 +137,9 @@ function decimalField(value: unknown, precision = MAX_PRECISION, scale?: number)
 
 function typedField(p: TypedParameter): FieldDescriptor {
   const { value, options: o } = p
+  if (isLobSource(value) && p.type !== 'BLOB' && p.type !== 'CLOB' && p.type !== 'XML') {
+    throw new TypeError(`a stream can only be sent as BLOB, CLOB or XML, not ${p.type}`)
+  }
   const builders: Record<ParameterTypeName, () => FieldDescriptor> = {
     SMALLINT,
     INTEGER,

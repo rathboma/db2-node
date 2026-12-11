@@ -20,7 +20,7 @@ import { looksLikeCall, runCall } from './call'
 import type { CallOptions, CallResult } from './call'
 import { Cursor } from './cursor'
 import { readDescription } from './describe'
-import { blockOptions, checkQueryOptions } from './options'
+import { blockOptions, checkQueryOptions, openLobFormat, refuseLobStreams } from './options'
 import type { ArrayRowOptions, ObjectRowOptions, QueryOptions } from './options'
 import type { ObjectRow } from './rows'
 import { isOutput, parameterData } from './parameters'
@@ -119,6 +119,7 @@ export class PreparedStatement {
   async call(values: readonly unknown[] = [], options: CallOptions = {}): Promise<CallResult> {
     this.checkOpen()
     if (this.isQuery) throw new Db2Error('the statement returns rows: use open() or query()')
+    refuseLobStreams(options, 'call')
     await this.reprepare.refresh(options)
     const target = sectionTarget(this.session, this.section)
     return runCall(this.session, target, this.parameters, values, options)
@@ -208,7 +209,9 @@ export class PreparedStatement {
     const prepare = this.reprepare.entries()
     const entries = [
       ...prepare,
-      request(buildOpnqry(target, blockOptions(options))),
+      request(
+        buildOpnqry(target, blockOptions(options), openLobFormat(this.session.sql.sqlam, options)),
+      ),
       ...this.parameterData(values),
     ]
     const autocommit = this.session.autocommit

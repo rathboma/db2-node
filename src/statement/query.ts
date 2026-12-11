@@ -11,7 +11,7 @@ import { Cursor } from './cursor'
 import { readDescription } from './describe'
 import { executeImmediate } from './execute-immediate'
 import { Db2Error } from '../errors'
-import { blockOptions, checkQueryOptions } from './options'
+import { blockOptions, checkQueryOptions, openLobFormat, refuseLobStreams } from './options'
 import type { QueryOptions } from './options'
 import { PreparedStatement, openedCursor, sectionTarget, sqlText } from './prepared-statement'
 import { warningsOf } from './result'
@@ -113,6 +113,7 @@ export async function query(
 ): Promise<QueryResult> {
   if (!Array.isArray(values)) throw new TypeError('parameter values must be an array')
   checkQueryOptions(options)
+  refuseLobStreams(options, 'query')
   if (looksLikeCall(sql)) return callResult(await call(session, sql, values, options))
   const { cursor, result, warnings } = await openCursor(session, sql, values, options)
   if (!cursor)
@@ -222,7 +223,14 @@ async function prepareAndOpen(
     const entries: ChainEntry[] = [
       { type: DssType.REQUEST, payload: prepare.command },
       ...prepare.data.map((payload) => ({ type: DssType.OBJECT, payload, sameCorrelator: true })),
-      { type: DssType.REQUEST, payload: buildOpnqry(target, blockOptions(options)) },
+      {
+        type: DssType.REQUEST,
+        payload: buildOpnqry(
+          target,
+          blockOptions(options),
+          openLobFormat(session.sql.sqlam, options),
+        ),
+      },
     ]
     const autocommit = session.autocommit
     if (autocommit) entries.push(commitEntry())

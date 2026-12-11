@@ -52,4 +52,6 @@ export const Commands = {
   DSCRDBTBL: 0x2012,
   /** Set SQL environment. */
   EXCSQLSET: 0x2014,
+  /** Get next chunk of a LOB by progressive reference. */
+  GETNXTCHK: 0x2015,
 } as const

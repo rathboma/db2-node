@@ -7,6 +7,7 @@ API reference (`pnpm docs:api` writes it to `docs/api/`).
 - [Running SQL](#running-sql)
 - [Rows, columns and types](#rows-columns-and-types)
 - [Streaming large results](#streaming-large-results)
+- [Large objects (LOBs)](#large-objects-lobs)
 - [Prepared statements](#prepared-statements)
 - [Stored procedures and batches](#stored-procedures-and-batches)
 - [Transactions](#transactions)
@@ -135,8 +136,8 @@ const conn = await connect({ ...options, types: { bigint: 'bigint', dates: 'date
 await conn.query('SELECT total FROM app.orders', [], { types: { decimal: 'number' } })
 ```
 
-LOBs are read whole into memory (up to 256 MiB per value); LOB streaming is not
-there yet.
+BLOB, CLOB, DBCLOB and XML values are read whole by default, however large; they can
+also be streamed. See [Large objects](#large-objects-lobs).
 
 ## Streaming large results
 
@@ -184,6 +185,64 @@ about 190 sections in all.
 
 `stream()` and `cursor()` refuse statements that return no rows, before running
 them.
+
+## Large objects (LOBs)
+
+By default a LOB or XML value comes back whole, as a `Buffer` (BLOB) or a `string`
+(CLOB, DBCLOB, XML). Values past 1 MiB are fetched in chunks, so any size works
+that fits in memory (a JS string tops out around 512 MiB).
+
+To read a LOB without holding it in memory, open a cursor or stream with
+`lobs: 'stream'`. Every non-null LOB cell is then a `LobStream`, a Node `Readable`
+of `Buffer` chunks (BLOB) or string chunks (CLOB, DBCLOB, XML), fetched from the
+server as you read it. `length` is the size the server reported (bytes, or
+characters for DBCLOB).
+
+```ts
+import { createWriteStream } from 'node:fs'
+import { pipeline } from 'node:stream/promises'
+import type { LobStream } from 'db2-node'
+
+for await (const row of conn.stream('SELECT id, photo FROM app.photos', { lobs: 'stream' })) {
+  if (row.PHOTO) await pipeline(row.PHOTO as LobStream, createWriteStream(`${row.ID}.jpg`))
+}
+```
+
+Db2 keeps a large value on the server only until the cursor fetches its next block
+of rows, so:
+
+- Read (or `destroy()`) a row's LOB streams before asking for more rows. Before it
+  fetches, the cursor waits for the streams you started reading to finish.
+- A stream you never started reading cannot be read after that; reading it then
+  fails with "the LOB stream can no longer be read". Ignoring a LOB column costs
+  nothing: its value is not fetched.
+- Closing the cursor waits for streams being read; destroying a `stream()` (or
+  leaving its loop) destroys them.
+
+`lobs: 'stream'` works with `cursor()`, `stream()` and `PreparedStatement.open()`.
+`query()` and `call()` refuse it, since they read every row before returning.
+
+To insert or update from a stream, pass a `Readable` (or any async iterable of
+`Buffer`s or strings) as the parameter. It is sent as it is read, without
+knowing its length first; strings are sent as UTF-8.
+
+```ts
+import { createReadStream } from 'node:fs'
+
+await conn.execute('INSERT INTO app.photos (id, photo) VALUES (?, ?)', [
+  7,
+  createReadStream('photo.jpg'),
+])
+await conn.execute('INSERT INTO app.notes (id, body) VALUES (?, ?)', [
+  8,
+  createReadStream('notes.txt', 'utf8'),
+])
+```
+
+A stream can only go to a BLOB, CLOB, DBCLOB or XML parameter. Where the server
+does not describe the parameter, a stream goes as BLOB: use `typed('CLOB', stream)`
+for text. If it fails part
+way, the statement is half sent and the connection is closed with that error.
 
 ## Prepared statements
 

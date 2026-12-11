@@ -2,7 +2,7 @@ import { Db2Error, Db2ProtocolError, TruncatedDataError } from '../../errors'
 import type { Codec } from '../../encoding'
 import { typeOptions } from '../../types'
 import type { TypeOptions } from '../../types'
-import { Cursor, charCodec, decodeCell } from '../fdoca'
+import { Cursor, LobReference, charCodec, decodeCell } from '../fdoca'
 import type { CellContext, PendingLob, RowLayout, SessionCcsids } from '../fdoca'
 import { readSqlcaGroup } from './sqlcard'
 import type { SqlCa } from './sqlcard'
@@ -207,4 +207,9 @@ export class RowDecoder {
 }
 
 const isPending = (v: unknown): v is PendingLob =>
-  typeof v === 'object' && v !== null && 'field' in v && 'length' in v && !Buffer.isBuffer(v)
+  typeof v === 'object' &&
+  v !== null &&
+  'field' in v &&
+  'length' in v &&
+  !Buffer.isBuffer(v) &&
+  !(v instanceof LobReference)

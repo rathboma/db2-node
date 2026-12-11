@@ -75,6 +75,8 @@ export const Replies = {
   OPNQFLRM: 0x2212,
   /** SQL error condition. */
   SQLERRRM: 0x2213,
+  /** End of data (the GETNXTCHK chunk is complete). */
+  ENDDTARM: 0x2214,
   /** RDB update reply message. */
   RDBUPDRM: 0x2218,
   /** Result set reply message. */

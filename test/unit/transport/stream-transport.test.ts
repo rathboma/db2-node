@@ -150,3 +150,25 @@ describe('StreamTransport', () => {
     await expect(transport.readFrame()).rejects.toThrow(Db2ConnectionError)
   })
 })
+
+describe('StreamTransport.writeStream', () => {
+  it('writes the pieces of a DSS in order as they come', async () => {
+    const { transport, peer } = createMemoryTransport({ trace: false })
+    const whole = frame(9)
+    async function* pieces() {
+      yield whole.subarray(0, 5)
+      yield whole.subarray(5)
+    }
+    await transport.writeStream(pieces())
+    expect(peer.sent).toEqual(whole)
+  })
+
+  it('stops with the source error', async () => {
+    const { transport } = createMemoryTransport({ trace: false })
+    async function* failing() {
+      yield frame(1).subarray(0, 3)
+      throw new Error('source broke')
+    }
+    await expect(transport.writeStream(failing())).rejects.toThrow('source broke')
+  })
+})

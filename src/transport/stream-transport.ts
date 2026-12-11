@@ -73,8 +73,28 @@ export class StreamTransport implements Transport {
       return Promise.reject(err as Error)
     }
     this.tracer.bytes('send', frames)
+    return this.send(frames)
+  }
+
+  async writeStream(segments: AsyncIterable<Uint8Array>): Promise<void> {
+    if (this.failure) throw this.failure
+    let total = 0
+    for await (const segment of segments) {
+      if (this.failure) throw this.failure
+      if (total === 0) {
+        const head = Buffer.from(segment.subarray(0, 12)).toString('hex')
+        this.tracer.event(`send: streamed DSS ${head}...`)
+      }
+      total += segment.length
+      await this.send(segment)
+    }
+    this.tracer.event(`send: streamed DSS done, ${total} bytes`)
+  }
+
+  private send(bytes: Uint8Array): Promise<void> {
+    if (this.failure) return Promise.reject(this.failure)
     return new Promise((resolve, reject) => {
-      this.stream.write(frames, (err) => {
+      this.stream.write(bytes, (err) => {
         if (err) reject(this.failure ?? socketError(err))
         else resolve()
       })

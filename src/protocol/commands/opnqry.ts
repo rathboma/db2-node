@@ -17,16 +17,48 @@ export interface BlockOptions {
 const QRYCLSIMP_YES = 0x01
 
 /**
+ * DYNDTAFMT (dynamic data format): how the server sends LOB and XML
+ * values. A value of at most `smallBytes` comes inside the row (status
+ * X'01'), one of at most `mediumBytes` as EXTDTA after the row (X'02'), and
+ * a larger one stays on the server as a progressive reference (X'03') that
+ * GETNXTCHK reads a chunk at a time. With it Db2 also packs LOB rows into
+ * query blocks instead of sending one row per request.
+ */
+export interface LobFormat {
+  smallBytes: number
+  mediumBytes: number
+}
+
+/**
  * DDM: OPNQRY (X'200C'), open a cursor on the query prepared in a section.
  * Parameter values follow as SQLDTA (and EXTDTA) objects. The server
  * answers OPNQRYRM, QRYDSC and the first QRYDTA block(s), or OPNQFLRM and
  * an SQLCARD when it cannot open the cursor.
  */
-export function buildOpnqry(target: SectionTarget, blocks: BlockOptions): Buffer {
-  return writeBlockOptions(beginSectionCommand(CP.OPNQRY, target), blocks)
-    .paramU8(CP.QRYCLSIMP, QRYCLSIMP_YES)
-    .end()
-    .finish()
+export function buildOpnqry(target: SectionTarget, blocks: BlockOptions, lobs?: LobFormat): Buffer {
+  const w = writeBlockOptions(beginSectionCommand(CP.OPNQRY, target), blocks).paramU8(
+    CP.QRYCLSIMP,
+    QRYCLSIMP_YES,
+  )
+  if (lobs) writeLobFormat(w, lobs)
+  return w.end().finish()
+}
+
+/** DYNDTAFMT with its size thresholds. */
+export function writeLobFormat<W extends ReturnType<typeof beginSectionCommand>>(
+  w: W,
+  { smallBytes, mediumBytes }: LobFormat,
+): W {
+  if (!Number.isInteger(smallBytes) || smallBytes < 0 || smallBytes > 32767) {
+    throw new RangeError(`inline LOB size ${smallBytes} is not 0 to 32767 bytes`)
+  }
+  if (!Number.isInteger(mediumBytes) || mediumBytes < smallBytes || mediumBytes > 2 ** 31 - 1) {
+    throw new RangeError(`EXTDTA LOB size ${mediumBytes} is not ${smallBytes} to 2^31-1 bytes`)
+  }
+  return w
+    .paramU8(CP.DYNDTAFMT, DDM_TRUE)
+    .paramU64(CP.SMLDTASZ, BigInt(smallBytes))
+    .paramU64(CP.MEDDTASZ, BigInt(mediumBytes))
 }
 
 export function writeBlockOptions<W extends ReturnType<typeof beginSectionCommand>>(

@@ -23,10 +23,14 @@ export class RowStream<T = ResultRow> extends Readable {
   readonly #open: () => Promise<Cursor<T>>
   readonly #signal: AbortSignal | undefined
 
-  /** @internal Use `connection.stream()`. */
-  constructor(open: () => Promise<Cursor<T>>, signal?: AbortSignal) {
+  /**
+   * @internal Use `connection.stream()`. With `lobStreams` rows carry LOB
+   * streams, which die when the cursor fetches again, so a block is only
+   * fetched once every row before it has been taken (no read-ahead).
+   */
+  constructor(open: () => Promise<Cursor<T>>, signal?: AbortSignal, lobStreams = false) {
     // Aborting destroys the stream; a fetch in flight is cancelled too.
-    super({ objectMode: true, signal })
+    super({ objectMode: true, signal, ...(lobStreams ? { highWaterMark: 0 } : {}) })
     this.#open = open
     this.#signal = signal
   }
@@ -119,7 +123,8 @@ export class RowStream<T = ResultRow> extends Readable {
     // An open still in flight is waited for, so its cursor is closed too.
     const opened = this.#opening?.catch(() => undefined) ?? Promise.resolve(undefined)
     opened
-      .then(() => this.#cursor?.close())
+      // Destroying the rows ends their LOB streams too.
+      .then(() => this.#cursor?.close({ force: true }))
       .then(
         () => callback(error),
         (closeError: unknown) => callback(error ?? (closeError as Error)),
