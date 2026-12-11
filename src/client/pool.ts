@@ -1,46 +1,15 @@
 import { Db2Error } from '../errors'
 import type { ConnectOptions, Session } from '../session'
-import type { ExecuteResult } from '../statement'
+import type { ExecuteResult, QueryOptions, QueryResult } from '../statement'
+import { executeArgs } from './arguments'
 import { Connection, connect, revoke, sessionOf, transactionRunning } from './connection'
 import { baselineOf, resetSession, validateSession } from './pool-reset'
 import type { Baseline } from './pool-reset'
+import { cancellable } from './request-options'
 import type { ExecuteOptions } from './request-options'
 import type { Transaction, TransactionOptions } from './transaction'
-
-export interface PoolOptions {
-  /** Most connections open at once, leased, idle, or being opened or reset. Default 10. */
-  max?: number
-  /** Idle connections that are never closed for being idle. Not opened ahead of time. Default 0. */
-  min?: number
-  /** Close an idle connection (beyond `min` idle ones) after this many ms. 0 keeps them. Default 30000. */
-  idleTimeout?: number
-  /** Reject acquire() after waiting this many ms for a connection. 0 waits forever. Default 30000. */
-  acquireTimeout?: number
-  /**
-   * Check a connection with a round trip before handing it out when it has
-   * been idle this many ms; 0 checks every time. Default 5000.
-   */
-  validateAfter?: number
-}
-
-export interface AcquireOptions {
-  /** Stop waiting for a connection. */
-  signal?: AbortSignal
-}
-
-/** Connections in use and waiting, for monitoring. */
-export interface PoolStats {
-  /**
-   * Connections counted against `max`: leased, idle, and being opened,
-   * validated or reset. A leased connection the server dropped counts until
-   * it is released.
-   */
-  size: number
-  idle: number
-  leased: number
-  /** acquire() calls waiting for a connection. */
-  waiting: number
-}
+import { checkPoolOptions } from './pool-options'
+import type { AcquireOptions, PoolOptions, PoolStats } from './pool-options'
 
 /** A pooled session and the state to put it back to. */
 interface Pooled {
@@ -60,13 +29,6 @@ interface Waiter {
   settled: boolean
 }
 
-const DEFAULTS = {
-  max: 10,
-  min: 0,
-  idleTimeout: 30_000,
-  acquireTimeout: 30_000,
-  validateAfter: 5_000,
-}
 /** How long a validation round trip may take. */
 const VALIDATE_TIMEOUT = 5_000
 /** How long a released connection may take to finish its requests and reset. */
@@ -118,28 +80,37 @@ export class Pool {
       const entry = this.idle.pop()
       if (!entry) break
       clearTimeout(entry.timer)
-      const stale = Date.now() - entry.since >= this.settings.validateAfter
-      if (stale && !(await this.track(validateSession(entry.item.session, VALIDATE_TIMEOUT)))) {
-        void entry.item.session.close().catch(() => {})
-        continue
+      const { item } = entry
+      if (Date.now() - entry.since >= this.settings.validateAfter) {
+        // Counted in busy until it is leased or closed, with no gap between.
+        this.busy++
+        const ok = await this.task(validateSession(item.session, VALIDATE_TIMEOUT))
+        this.busy--
+        if (!ok || this.closing) {
+          this.closeSession(item.session)
+          if (this.closing) this.checkOpen()
+          continue
+        }
       }
-      if (this.closing) {
-        void entry.item.session.close().catch(() => {})
-        this.checkOpen()
-      }
-      return this.lease(entry.item)
+      return this.lease(item)
     }
-    if (this.stats.size >= this.settings.max) return this.wait(options.signal)
+    // Callers already waiting go first.
+    if (this.waiters.length > 0 || this.stats.size >= this.settings.max) {
+      return this.wait(options.signal)
+    }
+    this.busy++
     let item: Pooled
     try {
-      item = await this.open()
+      item = await this.task(this.open())
     } catch (err) {
+      this.busy--
       // Callers queued behind this open still deserve a try of their own.
       this.replaceForWaiter()
       throw err
     }
+    this.busy--
     if (this.closing) {
-      void item.session.close().catch(() => {})
+      this.closeSession(item.session)
       this.checkOpen()
     }
     return this.lease(item)
@@ -156,6 +127,7 @@ export class Pool {
     this.leased.delete(conn)
     const running = () => transactionRunning(conn)
     revoke(conn)
+    this.busy++
     void this.recycle(item, running)
   }
 
@@ -169,9 +141,37 @@ export class Pool {
     }
   }
 
-  /** Run a statement that returns no rows on any connection. */
-  execute(sql: string, options: ExecuteOptions = {}): Promise<ExecuteResult> {
-    return this.use((conn) => conn.execute(sql, options))
+  /**
+   * Run a statement that returns no rows on any connection. `signal` and
+   * `timeout` cover the wait for a connection too.
+   */
+  execute(sql: string, options?: ExecuteOptions): Promise<ExecuteResult>
+  execute(sql: string, values: readonly unknown[], options?: ExecuteOptions): Promise<ExecuteResult>
+  async execute(
+    sql: string,
+    second?: readonly unknown[] | ExecuteOptions,
+    third?: ExecuteOptions,
+  ): Promise<ExecuteResult> {
+    const [values, options] = executeArgs(second, third)
+    return await cancellable(options, (r) => this.use((c) => c.execute(sql, values, r), r))
+  }
+
+  /** Run a statement and read every row, on any connection; see Connection.query(). */
+  query(sql: string, options?: QueryOptions & ExecuteOptions): Promise<QueryResult>
+  query(
+    sql: string,
+    values: readonly unknown[],
+    options?: QueryOptions & ExecuteOptions,
+  ): Promise<QueryResult>
+  async query(
+    sql: string,
+    second?: readonly unknown[] | (QueryOptions & ExecuteOptions),
+    third?: QueryOptions & ExecuteOptions,
+  ): Promise<QueryResult> {
+    const [values, options] = executeArgs(second, third)
+    return await cancellable(options, (r) =>
+      this.use((c) => c.query(sql, values, { ...options, timeout: undefined, ...r }), r),
+    )
   }
 
   /** Run `fn` in a transaction on one connection; see Connection.transaction(). */
@@ -185,7 +185,7 @@ export class Pool {
   /**
    * Stop handing out connections: waiting acquire() calls reject, idle
    * connections close, and connections being opened, validated or reset
-   * close when that ends; resolves once those are closed. Leased ones close
+   * close when that ends; resolves once all of those are closed. Leased ones close
    * when they are released.
    */
   async close(): Promise<void> {
@@ -193,7 +193,7 @@ export class Pool {
     for (const w of this.waiters.splice(0)) w.reject(new Db2Error('the pool is closed'))
     const idle = this.idle.splice(0)
     for (const entry of idle) clearTimeout(entry.timer)
-    await Promise.all(idle.map((entry) => entry.item.session.close().catch(() => {})))
+    for (const entry of idle) this.closeSession(entry.item.session)
     while (this.tasks.size > 0) await Promise.allSettled([...this.tasks])
   }
 
@@ -201,32 +201,30 @@ export class Pool {
     if (this.closing) throw new Db2Error('the pool is closed')
   }
 
-  /** Count `work` in `busy` and let close() wait for it. */
-  private track<T>(work: Promise<T>): Promise<T> {
-    this.busy++
-    const tracked = work.finally(() => {
-      this.busy--
-      this.tasks.delete(tracked)
-    })
+  /** Let close() wait for `work`. Callers count the connection in `busy` themselves. */
+  private task<T>(work: Promise<T>): Promise<T> {
+    const tracked = work.finally(() => this.tasks.delete(tracked))
     this.tasks.add(tracked)
     return tracked
   }
 
-  private open(): Promise<Pooled> {
-    return this.track(
-      (async () => {
-        const conn = await this.openConnection(this.connectOptions)
-        const session = sessionOf(conn)
-        // The pool hands out handles of its own; this one is not used again.
-        revoke(conn)
-        if (this.closing) {
-          await session.close().catch(() => {})
-          throw new Db2Error('the pool is closed')
-        }
-        session.onClose(() => this.forget(session))
-        return { session, baseline: baselineOf(session) }
-      })(),
-    )
+  /** Close a session in the background; close() waits for it. */
+  private closeSession(session: Session): void {
+    void this.task(session.close().catch(() => {}))
+  }
+
+  /** Open a connection. The caller counts it in `busy` while this runs. */
+  private async open(): Promise<Pooled> {
+    const conn = await this.openConnection(this.connectOptions)
+    const session = sessionOf(conn)
+    // The pool hands out handles of its own; this one is not used again.
+    revoke(conn)
+    if (this.closing) {
+      await session.close().catch(() => {})
+      throw new Db2Error('the pool is closed')
+    }
+    session.onClose(() => this.forget(session))
+    return { session, baseline: baselineOf(session) }
   }
 
   private lease(item: Pooled): Connection {
@@ -275,7 +273,7 @@ export class Pool {
   /** Give a clean connection to the first waiter still waiting, else to the idle list. */
   private handOff(item: Pooled): void {
     if (this.closing) {
-      void item.session.close().catch(() => {})
+      this.closeSession(item.session)
       return
     }
     const waiter = this.waiters.find((w) => !w.settled)
@@ -283,28 +281,45 @@ export class Pool {
     else this.addIdle(item)
   }
 
-  /** Reset a released connection and pass it on, or close it and open a replacement for a waiter. */
+  /**
+   * Reset a released connection and pass it on, or close it and open a
+   * replacement for a waiter. Counted in `busy` from release() until it is
+   * handed on or closed.
+   */
   private async recycle(item: Pooled, transactionRunning: () => boolean): Promise<void> {
     const clean =
       !this.closing &&
-      (await this.track(
+      (await this.task(
         resetSession(item.session, item.baseline, transactionRunning, RESET_TIMEOUT),
       ))
+    this.busy--
     if (clean && !this.closing) {
       this.handOff(item)
       return
     }
-    void item.session.close().catch(() => {})
+    this.closeSession(item.session)
     this.replaceForWaiter()
   }
 
-  /** Capacity came free while callers wait: open a connection for them. */
+  /**
+   * Capacity came free while callers wait: open a connection for the first
+   * of them. If that fails, that caller gets the error and the next one
+   * gets a try of its own.
+   */
   private replaceForWaiter(): void {
     if (this.closing || this.waiters.length === 0) return
     if (this.stats.size >= this.settings.max) return
-    this.open().then(
-      (item) => this.handOff(item),
-      (err: unknown) => this.waiters[0]?.reject(err),
+    this.busy++
+    this.task(this.open()).then(
+      (item) => {
+        this.busy--
+        this.handOff(item)
+      },
+      (err: unknown) => {
+        this.busy--
+        this.waiters[0]?.reject(err)
+        this.replaceForWaiter()
+      },
     )
   }
 
@@ -321,9 +336,15 @@ export class Pool {
   /** Close an idle connection that timed out, unless that would leave fewer than `min` idle. */
   private trim(entry: Idle): void {
     const i = this.idle.indexOf(entry)
-    if (i < 0 || this.idle.length <= this.settings.min) return
+    if (i < 0) return
+    if (this.idle.length <= this.settings.min) {
+      // Kept for `min`; look again later, as the pool may have grown.
+      entry.timer = setTimeout(() => this.trim(entry), this.settings.idleTimeout)
+      entry.timer.unref?.()
+      return
+    }
     this.idle.splice(i, 1)
-    void entry.item.session.close().catch(() => {})
+    this.closeSession(entry.item.session)
   }
 
   /** The server dropped a connection: stop offering it, and use the capacity for a waiter. */
@@ -343,24 +364,4 @@ export function createPool(
   options: PoolOptions = {},
 ): Pool {
   return new Pool(connectOptions, options)
-}
-
-function checkPoolOptions(options: PoolOptions): Required<PoolOptions> {
-  if (options === null || typeof options !== 'object')
-    throw new TypeError('pool options must be an object')
-  const out = { ...DEFAULTS, ...options }
-  const count = (name: keyof PoolOptions, min: number) => {
-    const v = out[name]
-    if (!Number.isInteger(v) || v < min)
-      throw new RangeError(`${name} must be a whole number, ${min} or more`)
-  }
-  count('max', 1)
-  count('min', 0)
-  if (out.min > out.max) throw new RangeError('min must not be more than max')
-  for (const name of ['idleTimeout', 'acquireTimeout', 'validateAfter'] as const) {
-    const v = out[name]
-    if (typeof v !== 'number' || !Number.isFinite(v) || v < 0)
-      throw new RangeError(`${name} must be a number of milliseconds, 0 or more`)
-  }
-  return out
 }

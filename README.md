@@ -423,17 +423,21 @@ await conn.close()
   reason). Without interrupt support the connection is closed as well.
 - `createPool(connectOptions, { max, min, idleTimeout, acquireTimeout,
   validateAfter })` (`client/pool.ts`, `client/pool-reset.ts`):
-  `acquire()`/`release(conn)`, `use(fn)`, `execute()`, `transaction()`,
+  `acquire()`/`release(conn)`, `use(fn)`, `execute()`, `query()`,
+  `transaction()` (their `signal`/`timeout` cover the wait for a connection),
   `stats`, `close()`. Each lease is a new `Connection` handle on a pooled
   session; `release()` revokes it, so a late call from the old holder
   throws instead of running in the next caller's session. Connections open
   on demand up to `max` (nothing is opened ahead of time); idle ones beyond
   `min` idle close after `idleTimeout`; one idle for `validateAfter` ms is
-  checked with an empty commit before it is handed out. A failed open
-  still gives queued callers a try of their own. `close()` rejects waiters
+  checked with an empty commit before it is handed out (no answer in 5 s
+  drops it). Callers already
+  waiting go first; when an open fails, its caller gets the error and the
+  next waiter gets a try of its own. `close()` rejects waiters
   and resolves once idle connections and ones being opened or reset are
   closed. Release resets the connection in the background (at most 30 s,
-  then it is dropped): it waits for its requests, closes the prepared
+  then it is dropped): it cancels the request in flight and waits for the
+  queued ones, closes the prepared
   statements and cursors left open (dropping the connection if a section
   is still in use), rolls back an
   open unit of work, and restores autocommit, isolation and the special

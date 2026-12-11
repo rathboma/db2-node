@@ -1,4 +1,4 @@
-import { Db2ConnectionError, Db2Error } from '../errors'
+import { Db2CancelledError, Db2ConnectionError, Db2Error } from '../errors'
 import { buildRequestChain, DssType } from '../protocol/dss'
 import type { ChainEntry, ReplyCollector } from '../protocol/dss'
 import type { DdmObject } from '../protocol/ddm'
@@ -232,7 +232,7 @@ export class Session {
    * Interrupt the request in flight, if any, as if its signal had aborted.
    * Queued requests are not touched. Returns false when nothing was running.
    */
-  cancel(reason: Error = new Db2Error('the request was cancelled')): boolean {
+  cancel(reason: Error = new Db2CancelledError('the request was cancelled')): boolean {
     if (!this.inFlight || this.stateValue !== 'ready') return false
     this.inFlight.abort(reason)
     return true

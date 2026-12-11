@@ -223,6 +223,33 @@ describe('Pool', () => {
     await pool.close()
   })
 
+  it('gives every waiter its own try when replacements fail', async () => {
+    let opens = 0
+    const open = async () => {
+      opens++
+      await tick()
+      if (opens > 1) throw new Db2Error(`open ${opens} failed`)
+      const s = scriptedServer([...loadRoundTrips('session/connect-usridpwd.hex')])
+      return Connection.fromSession(
+        await Session.open(s.transport, normalizeOptions(connectOptions)),
+      )
+    }
+    const pool = new Pool(connectOptions, { max: 1, acquireTimeout: 0 }, open)
+    const held = await pool.acquire()
+    const waiters = [pool.acquire(), pool.acquire(), pool.acquire()].map((p) => p.catch((e) => e))
+    await tick()
+    await sessionOf(held).close()
+    pool.release(held)
+    const results = await Promise.all(waiters)
+    expect(results.map((e) => (e as Error).message)).toEqual([
+      'open 2 failed',
+      'open 3 failed',
+      'open 4 failed',
+    ])
+    expect(pool.stats).toMatchObject({ size: 0, waiting: 0 })
+    await pool.close()
+  })
+
   it('close() waits for connections being opened', async () => {
     let session: Session | undefined
     const open = async () => {

@@ -125,8 +125,8 @@ describe('cancelling a running request', () => {
     const session = await Session.open(server.transport, options)
     const running = executeImmediate(session, 'UPDATE T SET A = 1')
     await tick()
-    session.cancel(new Error('cancel please'))
-    await expect(running).rejects.toThrow('cancel please')
+    session.cancel()
+    await expect(running).rejects.toMatchObject({ name: 'Db2CancelledError', code: 'CANCELLED' })
     expect(session.state).toBe('failed')
   })
 

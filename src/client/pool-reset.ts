@@ -26,7 +26,8 @@ const isOpen = (session: Session) => session.state !== 'closed' && session.state
 
 /**
  * Make a released session safe for the next caller: wait for its requests
- * (at most `timeout` ms, then drop it), close the prepared statements and
+ * (cancelling the one in flight; at most `timeout` ms, then drop it), close
+ * the prepared statements and
  * cursors it left open, roll back any open unit of work
  * (reads hold locks too), and put autocommit, isolation and the special
  * registers the driver set back to the baseline. Resolves false when the
@@ -46,6 +47,8 @@ export async function resetSession(
   })
   try {
     const reset = (async () => {
+      // Whatever the old holder left running is not wanted any more.
+      session.cancel()
       await session.whenIdle()
       if (!isOpen(session) || transactionRunning()) return false
       // Statements and cursors the caller left open would keep their sections.
@@ -70,14 +73,29 @@ export async function resetSession(
   }
 }
 
-/** A cheap round trip that proves the session still works: commit, with nothing to commit. */
+/**
+ * A cheap round trip that proves the session still works: commit, with
+ * nothing to commit. A session that does not answer within `timeout` ms is
+ * destroyed rather than interrupted: it is not worth keeping.
+ */
 export async function validateSession(session: Session, timeout: number): Promise<boolean> {
   if (!isOpen(session)) return false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const expired = new Promise<false>((resolve) => {
+    timer = setTimeout(() => resolve(false), timeout)
+  })
   try {
-    await commit(session, { signal: AbortSignal.timeout(timeout) })
-    return true
-  } catch {
-    return false
+    const ok = await Promise.race([
+      commit(session).then(
+        () => true,
+        () => false,
+      ),
+      expired,
+    ])
+    if (!ok) session.destroy()
+    return ok
+  } finally {
+    clearTimeout(timer)
   }
 }
 

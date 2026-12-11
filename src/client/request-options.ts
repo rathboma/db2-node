@@ -47,9 +47,8 @@ export async function cancellable<T>(
     const signal = request.signal
     if (!signal?.aborted || err !== signal.reason) throw err
     const timedOut = err instanceof DOMException && err.name === 'TimeoutError'
-    const message = timedOut
-      ? `the statement timed out after ${options.timeout} ms`
-      : 'the statement was cancelled'
+    const after = options.timeout === undefined ? '' : ` after ${options.timeout} ms`
+    const message = timedOut ? `the statement timed out${after}` : 'the statement was cancelled'
     throw new Db2CancelledError(message, { cause: err, timedOut })
   }
 }
