@@ -240,6 +240,71 @@ describeWithProfile('default')('LOBs', () => {
       ).rejects.toThrow(/only be sent to a LOB/)
     })
 
+    it('a source that fails at once fails only the statement', async () => {
+      const broken = new Readable({ read: () => broken.destroy(new Error('ENOENT: no file')) })
+      await expect(
+        conn.execute(`INSERT INTO ${t()} (ID, B) VALUES (?, ?)`, [130, broken]),
+      ).rejects.toThrow(/ENOENT/)
+      expect((await conn.query('VALUES 1', [], { rowMode: 'array' })).rows).toEqual([[1]])
+    })
+
+    it('refuses a LOB stream of this connection as a parameter, and copies across', async () => {
+      await conn.execute(`INSERT INTO ${t()} (ID, B) VALUES (?, ?)`, [131, Buffer.alloc(MiB, 7)])
+      const sql = `SELECT B FROM ${t()} WHERE ID = 131`
+      const cursor = await conn.cursor(sql, [], { lobs: 'stream', rowMode: 'array' })
+      const [[b]] = (await cursor.nextRows()) as [[LobStream]]
+      await expect(
+        conn.execute(`INSERT INTO ${t()} (ID, B) VALUES (?, ?)`, [132, b]),
+      ).rejects.toThrow(/same connection/)
+      const other = await open()
+      try {
+        await other.execute(`INSERT INTO ${t()} (ID, B) VALUES (?, ?)`, [132, b])
+      } finally {
+        await other.close()
+      }
+      await cursor.close()
+      const { rows } = await conn.query(`SELECT LENGTH(B) AS N FROM ${t()} WHERE ID = 132`)
+      expect(rows).toEqual([{ N: MiB }])
+      await conn.execute(`DELETE FROM ${t()} WHERE ID IN (131, 132)`)
+    })
+
+    it('leaving a stream() loop early with unread LOB streams is safe', async () => {
+      for (let i = 0; i < 3; i++) {
+        await conn.execute(`INSERT INTO ${t()} (ID, B) VALUES (?, ?)`, [140 + i, Buffer.alloc(MiB)])
+      }
+      const errors: unknown[] = []
+      const onError = (e: unknown) => errors.push(e)
+      process.on('uncaughtException', onError)
+      try {
+        const sql = `SELECT ID, B FROM ${t()} WHERE ID >= 140 ORDER BY ID`
+        for await (const row of conn.stream(sql, [], { lobs: 'stream' })) {
+          // Start reading the first stream, then leave with it and the others unread.
+          ;(row.B as LobStream).once('data', () => {})
+          break
+        }
+        await new Promise((r) => setTimeout(r, 50))
+      } finally {
+        process.off('uncaughtException', onError)
+      }
+      expect(errors).toEqual([])
+      expect((await conn.query('VALUES 1', [], { rowMode: 'array' })).rows).toEqual([[1]])
+      await conn.execute(`DELETE FROM ${t()} WHERE ID >= 140`)
+    })
+
+    it('a timeout stops a stalled source; the connection closes', async () => {
+      const other = await open()
+      const stalled = new Readable({ read() {} })
+      stalled.push(Buffer.alloc(100_000))
+      await expect(
+        other.execute(`INSERT INTO ${t()} (ID, B) VALUES (?, ?)`, [150, stalled], {
+          timeout: 300,
+        }),
+      ).rejects.toThrow()
+      await expect(other.query('VALUES 1')).rejects.toThrow()
+      await other.close().catch(() => {})
+      stalled.destroy()
+    })
+
     it('inserts an empty stream as an empty value', async () => {
       await conn.execute(`INSERT INTO ${t()} (ID, B) VALUES (?, ?)`, [120, Readable.from([])])
       const { rows } = await conn.query(`SELECT LENGTH(B) AS N, B FROM ${t()} WHERE ID = 120`)

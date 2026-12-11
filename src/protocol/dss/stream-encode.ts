@@ -64,3 +64,35 @@ async function* withPrefix(
   yield prefix
   yield* source
 }
+
+/**
+ * Read the first chunk of a streamed DSS's source now, so a source that
+ * fails at once (a file that does not exist) fails before any byte of
+ * the request is written. The returned DSS sends that chunk, then the rest;
+ * `release()` lets the source clean up if the DSS is never sent.
+ */
+export async function primeStreamedDss(
+  dss: StreamedDss,
+): Promise<{ dss: StreamedDss; release: () => Promise<unknown> }> {
+  const iterator = dss.source[Symbol.asyncIterator]()
+  const first = await iterator.next()
+  async function* rest(): AsyncGenerator<Uint8Array> {
+    let finished = first.done === true
+    try {
+      if (finished) return
+      yield first.value as Uint8Array
+      for (;;) {
+        const next = await iterator.next()
+        if ((finished = next.done === true)) return
+        yield next.value
+      }
+    } finally {
+      // Stopped early (the request failed): let the source clean up.
+      if (!finished) await iterator.return?.()
+    }
+  }
+  const release = async () => {
+    if (!first.done) await iterator.return?.()
+  }
+  return { dss: { ...dss, source: rest() }, release }
+}

@@ -25,16 +25,16 @@ export function lobFormat(mode: LobMode): LobFormat {
 const STREAM_CHUNK = 1024 * 1024
 const WHOLE_CHUNK = 8 * 1024 * 1024
 
-/** What reads a LOB left on the server: the cursor that returned it. */
-export interface ChunkSource {
-  /** One chunk of `reference`; fails once the cursor has moved past `generation`. */
-  readChunk(
-    reference: LobReference,
-    generation: number,
-    maxBytes: number,
-    first: boolean,
-  ): Promise<LobChunk>
-}
+/**
+ * Reads one chunk of a LOB left on the server, through the cursor that
+ * returned it; fails once the cursor has moved past `generation`.
+ */
+export type ChunkSource = (
+  reference: LobReference,
+  generation: number,
+  maxBytes: number,
+  first: boolean,
+) => Promise<LobChunk>
 
 const wireBytes = (r: LobReference) => (r.field.charset === 'dbc' ? r.length * 2 : r.length)
 
@@ -47,12 +47,7 @@ function chunkReader(source: ChunkSource, ref: LobReference, generation: number,
       return got >= total
     },
     async next(): Promise<Buffer> {
-      const { data, last } = await source.readChunk(
-        ref,
-        generation,
-        Math.min(size, total - got),
-        got === 0,
-      )
+      const { data, last } = await source(ref, generation, Math.min(size, total - got), got === 0)
       got += data.length
       if (got > total || (data.length === 0 && !last) || (last && got < total)) {
         throw new Db2ProtocolError(`LOB chunk ends at byte ${got} of ${total}`)
@@ -71,15 +66,19 @@ export class BlockLobs {
   /** Bumped whenever the cursor moves to another block; older references are dead. */
   generation = 0
   private streams: LobStream[] = []
+  /** The streams a running settle() waits for. */
+  private settling: LobStream[] = []
 
   constructor(
     private readonly source: ChunkSource,
     private readonly mode: LobMode,
     private readonly ccsids: SessionCcsids,
+    /** The session the cursor reads through; tagged on streams read by reference. */
+    private readonly owner?: object,
   ) {}
 
   /** Replace the LOB cells of `rows` (in place) with whole values or streams. */
-  async fill(rows: Row[], fields: readonly FieldDescriptor[]): Promise<void> {
+  async fill(rows: Row[], fields: readonly FieldDescriptor[] = []): Promise<void> {
     const columns = fields.flatMap((f, i) => (f.kind === 'lob' ? [i] : []))
     if (columns.length === 0) return
     for (const row of rows) {
@@ -101,11 +100,21 @@ export class BlockLobs {
     const streams = this.streams
     this.streams = []
     for (const s of streams) {
-      if (force) s.destroy(new Db2Error('the cursor was closed before this LOB stream was read'))
-      else if (!s.claimed) s.expire(lobExpired())
+      if (!s.claimed) s.expire(lobExpired())
     }
-    await Promise.all(streams.map((s) => s.fetched))
+    if (force) destroyClaimed(streams)
+    this.settling = streams
+    try {
+      await Promise.all(streams.map((s) => s.fetched))
+    } finally {
+      this.settling = []
+    }
     this.generation++
+  }
+
+  /** Stop the streams being read now (a forced close), without waiting for the cursor. */
+  abort(): void {
+    destroyClaimed([...this.settling, ...this.streams])
   }
 
   private async whole(ref: LobReference): Promise<Buffer | string> {
@@ -139,10 +148,26 @@ export class BlockLobs {
       }
       return null
     })
+    stream.owner = this.owner
     this.streams.push(stream)
     return stream
   }
 }
+
+/**
+ * Destroy streams a reader is still reading. With an error only when
+ * someone listens for it: an `'error'` event no one handles would crash
+ * the process; without one, readers see the stream close early.
+ */
+function destroyClaimed(streams: readonly LobStream[]): void {
+  for (const s of streams) {
+    if (s.finished || !s.claimed || s.destroyed) continue
+    if (s.listenerCount('error') > 0) s.destroy(new Db2Error(CLOSED_EARLY))
+    else s.destroy()
+  }
+}
+
+const CLOSED_EARLY = 'the cursor was closed before this LOB stream was read'
 
 export function lobExpired(): Db2Error {
   return new Db2Error(

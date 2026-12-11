@@ -22,18 +22,14 @@ const dbclob = fieldDescriptor(0xcd, 0x8009)
 function fakeSource(value: Buffer) {
   const reads: { maxBytes: number; first: boolean }[] = []
   let current = 0
-  const source: ChunkSource & { reads: typeof reads; move(): void } = {
-    reads,
-    move: () => current++,
-    async readChunk(_ref, generation, maxBytes, first): Promise<LobChunk> {
-      if (generation !== current) throw new Error('expired reference')
-      const at = reads.reduce((n, r) => n + r.maxBytes, 0)
-      reads.push({ maxBytes, first })
-      const data = value.subarray(at, at + maxBytes)
-      return { data, last: at + data.length >= value.length }
-    },
+  const read: ChunkSource = async (_ref, generation, maxBytes, first): Promise<LobChunk> => {
+    if (generation !== current) throw new Error('expired reference')
+    const at = reads.reduce((n, r) => n + r.maxBytes, 0)
+    reads.push({ maxBytes, first })
+    const data = value.subarray(at, at + maxBytes)
+    return { data, last: at + data.length >= value.length }
   }
-  return source
+  return Object.assign(read, { reads, move: () => current++ })
 }
 
 const ref = (field = blob, length = 0) => new LobReference(field, length, hex('0102030405060708'))
@@ -60,12 +56,7 @@ describe('BlockLobs', () => {
     const utf16 = Buffer.from(t, 'utf16le').swap16()
     const rows = [[ref(clob, Buffer.byteLength(t)), ref(dbclob, utf16.length / 2)]]
     const lobs = new BlockLobs(
-      {
-        readChunk: async (r) => ({
-          data: r.field === clob ? Buffer.from(t) : utf16,
-          last: true,
-        }),
-      },
+      async (r) => ({ data: r.field === clob ? Buffer.from(t) : utf16, last: true }),
       'buffer',
       ccsids,
     )
@@ -75,7 +66,7 @@ describe('BlockLobs', () => {
 
   it('refuses a value the server sends more or less of than the row said', async () => {
     const lobs = (value: Buffer, last: boolean) =>
-      new BlockLobs({ readChunk: async () => ({ data: value, last }) }, 'buffer', ccsids)
+      new BlockLobs(async () => ({ data: value, last }), 'buffer', ccsids)
     await expect(lobs(Buffer.alloc(3), true).fill([[ref(blob, 5)]], [blob])).rejects.toThrow(
       /byte 3 of 5/,
     )
@@ -127,6 +118,40 @@ describe('BlockLobs', () => {
     await new Promise((r) => setTimeout(r, 10))
     await lobs.settle(true)
     expect((await failed).message).toMatch(/closed before this LOB stream was read/)
+  })
+
+  it('a forced settle never emits an error no one listens for', async () => {
+    const lobs = new BlockLobs(fakeSource(Buffer.alloc(4 << 20)), 'stream', ccsids)
+    const rows: unknown[][] = [[ref(blob, 4 << 20)], [Buffer.of(1)], [ref(blob, 4 << 20)]]
+    await lobs.fill(rows, [blob])
+    const [piped, inMemory, unread] = rows.map((r) => r[0] as LobStream)
+    // Claimed with no 'error' listener: the way pipe() leaves a source.
+    piped!.once('data', () => piped!.pause())
+    await new Promise((r) => setTimeout(r, 10))
+    piped!.removeAllListeners('data')
+    const errors: unknown[] = []
+    process.on('uncaughtException', (e) => errors.push(e))
+    await lobs.settle(true)
+    await new Promise((r) => setTimeout(r, 10))
+    process.removeAllListeners('uncaughtException')
+    expect(errors).toEqual([])
+    expect(piped!.destroyed).toBe(true)
+    expect(inMemory!.destroyed).toBe(false)
+    await expect(text(unread!)).rejects.toThrow(/can no longer be read/)
+  })
+
+  it('abort() stops a stalled stream at once, so settle() can finish', async () => {
+    const lobs = new BlockLobs(fakeSource(Buffer.alloc(4 << 20)), 'stream', ccsids)
+    const rows: unknown[][] = [[ref(blob, 4 << 20)]]
+    await lobs.fill(rows, [blob])
+    const stream = rows[0]![0] as LobStream
+    stream.on('error', () => {})
+    stream.once('data', () => stream.pause())
+    await new Promise((r) => setTimeout(r, 10))
+    const settled = lobs.settle()
+    lobs.abort()
+    await settled
+    expect(stream.destroyed).toBe(true)
   })
 
   it('asks for every value past 12 KiB by reference when streaming', () => {

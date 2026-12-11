@@ -1,6 +1,7 @@
 import { Db2CancelledError, Db2ConnectionError, Db2Error } from '../errors'
-import { buildRequestChain, DssType, encodeStreamedDss } from '../protocol/dss'
+import { buildRequestChain, DssType } from '../protocol/dss'
 import type { ChainEntry, ReplyCollector } from '../protocol/dss'
+import { primeStreams, writeParts, zero } from './streamed-send'
 import type { DdmObject } from '../protocol/ddm'
 import type { Transport } from '../transport'
 import type { TypeOptions } from '../types'
@@ -321,6 +322,7 @@ export class Session {
       zero(chain.parts)
       throw new RangeError('a request chain needs at least one command that expects a reply')
     }
+    const parts = await primeStreams(chain.parts)
     const last = chain.correlationIds.at(-1)!
     this.nextId = last >= MAX_CORRELATION_ID ? 1 : last + 1
     // cancel() works from here on, also while a long request is still being written.
@@ -328,13 +330,10 @@ export class Session {
     this.inFlight = local
     try {
       try {
-        for (const part of chain.parts) {
-          if (Buffer.isBuffer(part)) await this.transport.write(part)
-          else await this.transport.writeStream(encodeStreamedDss(part))
-        }
+        await writeParts(this.transport, parts, local.signal, signal)
       } finally {
         // Requests can hold credentials (SECCHK): don't leave them in memory.
-        zero(chain.parts)
+        zero(parts)
       }
       const cancel = signal ? AbortSignal.any([signal, local.signal]) : local.signal
       const collector = await this.collect(chain.expectedReplies, cancel)
@@ -389,10 +388,6 @@ export class Session {
     for (const listener of this.closeListeners) queueMicrotask(() => listener(failure))
     this.closeListeners.clear()
   }
-}
-
-function zero(parts: readonly unknown[]) {
-  for (const part of parts) if (Buffer.isBuffer(part)) part.fill(0)
 }
 
 function handshakeError(

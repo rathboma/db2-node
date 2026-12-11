@@ -462,8 +462,12 @@ A `Session` is one authenticated DRDA conversation on one socket.
   LOB parameters can be streams (`isLobSource()`: a `Readable` or any async
   iterable of bytes or strings): the placeholder has an unknown length and
   the `EXTDTA` is a DDM object of length X'8004', sent with `writeStream()`.
-  A source that fails part way leaves the request half sent, so the session
-  fails.
+  The session reads each source's first chunk before writing anything
+  (`session/streamed-send.ts`), so a source that fails at once only fails
+  the statement; one that fails part way, or a cancel while it is sent,
+  leaves the request half sent, so the session fails. A `LobStream` of the
+  same session is refused as a parameter: its GETNXTCHK would queue behind
+  the request waiting for it.
 
 ### 6. Public API (`src/client/`, `src/index.ts`)
 

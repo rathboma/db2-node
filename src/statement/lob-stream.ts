@@ -14,6 +14,8 @@ export type LobPull = () => Promise<Buffer | string | null>
 export class LobStream extends Readable {
   /** The value's length as the server reported it (bytes; characters for DBCLOB), when known. */
   readonly length: number | undefined
+  /** @internal The session whose cursor reads it, for streams read by reference. */
+  owner: object | undefined
   readonly #pull: LobPull
   #reading = false
   #pending: Promise<unknown> | undefined
@@ -54,6 +56,11 @@ export class LobStream extends Readable {
       this.listenerCount('data') > 0 ||
       this.listenerCount('readable') > 0
     )
+  }
+
+  /** @internal True once nothing more will be fetched. */
+  get finished(): boolean {
+    return this.#finished
   }
 
   /** @internal Resolves once nothing more will be fetched: the value was read, or the stream destroyed. */

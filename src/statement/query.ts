@@ -183,6 +183,7 @@ export async function call(
   options: CallOptions = {},
 ): Promise<CallResult> {
   if (!Array.isArray(values)) throw new TypeError('parameter values must be an array')
+  refuseLobStreams(options, 'call')
   const stmt = await PreparedStatement.prepare(session, sql, options)
   try {
     const result = await stmt.call(values, options)

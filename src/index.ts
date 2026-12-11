@@ -21,7 +21,6 @@ export type {
   Cursor,
   ExecuteResult,
   LobMode,
-  LobStream,
   ObjectRow,
   ObjectRowOptions,
   PreparedStatement,
@@ -32,6 +31,7 @@ export type {
   RowMode,
   SqlWarning,
 } from './statement'
+export { LobStream } from './statement'
 export type { ColumnDescriptor } from './protocol/sql'
 export { parseConnectionString } from './session'
 export type {

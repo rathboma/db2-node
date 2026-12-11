@@ -5,6 +5,7 @@ import {
   decodeDssFrames,
   encodeDss,
   encodeStreamedDss,
+  primeStreamedDss,
 } from '../../../../src/protocol/dss'
 import { seededRandom } from '../../../helpers/random'
 
@@ -69,5 +70,53 @@ describe('buildRequestChain with a streamed entry', () => {
     ])
     expect(frames[2]!.payload.length).toBe(prefix.length + 40_000)
     expect(chain.expectedReplies).toEqual([1, 2])
+  })
+})
+
+describe('primeStreamedDss', () => {
+  const fields = { type: DssType.OBJECT, correlationId: 1, chained: false, sameCorrelator: false }
+
+  it('reads the first chunk now and sends it with the rest', async () => {
+    let reads = 0
+    async function* source() {
+      for (const c of [Buffer.from('ab'), Buffer.from('cd')]) {
+        reads++
+        yield c
+      }
+    }
+    const { dss } = await primeStreamedDss({ fields, prefix: Buffer.alloc(0), source: source() })
+    expect(reads).toBe(1)
+    const parts: Buffer[] = []
+    for await (const p of dss.source) parts.push(Buffer.from(p))
+    expect(Buffer.concat(parts).toString()).toBe('abcd')
+  })
+
+  it('fails at once for a source that fails on its first read', async () => {
+    // eslint-disable-next-line require-yield
+    async function* source(): AsyncGenerator<Uint8Array> {
+      throw new Error('ENOENT')
+    }
+    await expect(
+      primeStreamedDss({ fields, prefix: Buffer.alloc(0), source: source() }),
+    ).rejects.toThrow('ENOENT')
+  })
+
+  it('release() lets a source that was never sent clean up', async () => {
+    let cleaned = false
+    async function* source() {
+      try {
+        yield Buffer.from('x')
+        yield Buffer.from('y')
+      } finally {
+        cleaned = true
+      }
+    }
+    const { release } = await primeStreamedDss({
+      fields,
+      prefix: Buffer.alloc(0),
+      source: source(),
+    })
+    await release()
+    expect(cleaned).toBe(true)
   })
 })

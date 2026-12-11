@@ -232,12 +232,15 @@ export class PreparedStatement {
     return cursor
   }
 
-  /** Close any open cursor and give the section back. Safe to call twice. */
-  async close(): Promise<void> {
+  /**
+   * Close any open cursor and give the section back. Safe to call twice.
+   * `force` destroys the cursor's LOB streams still being read.
+   */
+  async close(options: { force?: boolean } = {}): Promise<void> {
     if (this.closed) return
     this.closed = true
     try {
-      await this.cursor?.close()
+      await this.cursor?.close(options)
     } finally {
       this.session.sections.release(this.section)
       this.session.openStatements.delete(this)

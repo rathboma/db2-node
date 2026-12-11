@@ -78,7 +78,12 @@ export class Cursor<T = ResultRow> implements AsyncIterable<T> {
   ) {
     this.shape = rowShaper(columns, options.rowMode) as (row: Row) => T
     this.blocks = blockOptions(options)
-    this.lobs = new BlockLobs(this, options.lobs ?? 'buffer', session.sql.rows.ccsids)
+    this.lobs = new BlockLobs(
+      (...args) => this.readChunk(...args),
+      options.lobs ?? 'buffer',
+      session.sql.rows.ccsids,
+      session,
+    )
     session.openStatements.add(this)
   }
 
@@ -99,7 +104,7 @@ export class Cursor<T = ResultRow> implements AsyncIterable<T> {
     const cursor = new Cursor(session, target, columns, options, onClose, commits)
     try {
       cursor.absorb(replies, 'opening the query')
-      await cursor.fillLobs()
+      await cursor.lobs.fill(cursor.rows, cursor.decoder?.layout.fields)
       if (cursor.rows.length === 0 && cursor.pendingError) throw cursor.pendingError
     } catch (err) {
       await cursor.close().catch(() => {})
@@ -157,14 +162,16 @@ export class Cursor<T = ResultRow> implements AsyncIterable<T> {
    * under autocommit), or just RDBCMM if fetches ran since the last commit.
    * Safe to call twice. No abort signal is used, so the server cursor is
    * never left open behind a released section. LOB streams being read are
-   * waited for first; `force` destroys them instead.
+   * waited for first; `force` destroys them at once (a stalled one would
+   * otherwise hold up a fetch, and so the queue).
    */
   close(options: { force?: boolean } = {}): Promise<void> {
+    if (options.force) this.lobs.abort()
     return this.serial(() => this.closeNow(options.force))
   }
 
-  /** @internal One chunk of a LOB of the current block (GETNXTCHK). */
-  async readChunk(ref: LobReference, generation: number, maxBytes: number, first: boolean) {
+  /** One chunk of a LOB of the current block (GETNXTCHK). */
+  private async readChunk(ref: LobReference, generation: number, maxBytes: number, first: boolean) {
     if (generation !== this.lobs.generation || !this.serverOpen || this.closed) throw lobExpired()
     const request = { instance: this.instance, reference: ref.reference, maxBytes, first }
     const payload = buildGetnxtchk(this.target, request)
@@ -221,7 +228,7 @@ export class Cursor<T = ResultRow> implements AsyncIterable<T> {
         await this.session.request([{ type: DssType.REQUEST, payload }], options),
       )
       this.absorb(replies!, 'fetching rows')
-      await this.fillLobs()
+      await this.lobs.fill(this.rows, this.decoder?.layout.fields)
     } catch (err) {
       await this.closeNow().catch(() => {})
       throw err
@@ -293,11 +300,6 @@ export class Cursor<T = ResultRow> implements AsyncIterable<T> {
     if (!replies.some((o) => QUERY_ENDS.has(o.codePoint))) return
     this.ended = true
     this.serverOpen = false
-  }
-
-  /** Whole LOB values, or LOB streams, in place of the block's LOB cells. */
-  private async fillLobs() {
-    if (this.decoder) await this.lobs.fill(this.rows, this.decoder.layout.fields)
   }
 
   /** Take in the replies to OPNQRY or CNTQRY: descriptor, rows, LOBs, end of data. */

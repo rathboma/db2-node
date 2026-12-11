@@ -197,15 +197,18 @@ To read a LOB without holding it in memory, open a cursor or stream with
 `lobs: 'stream'`. Every non-null LOB cell is then a `LobStream`, a Node `Readable`
 of `Buffer` chunks (BLOB) or string chunks (CLOB, DBCLOB, XML), fetched from the
 server as you read it. `length` is the size the server reported (bytes, or
-characters for DBCLOB).
+characters for DBCLOB); it is `undefined` for small character values, which
+arrive already decoded with the row.
 
 ```ts
 import { createWriteStream } from 'node:fs'
 import { pipeline } from 'node:stream/promises'
-import type { LobStream } from 'db2-node'
+import { LobStream } from 'db2-node'
 
 for await (const row of conn.stream('SELECT id, photo FROM app.photos', { lobs: 'stream' })) {
-  if (row.PHOTO) await pipeline(row.PHOTO as LobStream, createWriteStream(`${row.ID}.jpg`))
+  if (row.PHOTO instanceof LobStream) {
+    await pipeline(row.PHOTO, createWriteStream(`${row.ID}.jpg`))
+  }
 }
 ```
 
@@ -213,12 +216,18 @@ Db2 keeps a large value on the server only until the cursor fetches its next blo
 of rows, so:
 
 - Read (or `destroy()`) a row's LOB streams before asking for more rows. Before it
-  fetches, the cursor waits for the streams you started reading to finish.
+  fetches, the cursor waits for the streams you started reading to finish, so a
+  stream you stop reading part way (say `pipe()` to a client that went away) must
+  be destroyed, or the next fetch waits for it.
 - A stream you never started reading cannot be read after that; reading it then
   fails with "the LOB stream can no longer be read". Ignoring a LOB column costs
   nothing: its value is not fetched.
-- Closing the cursor waits for streams being read; destroying a `stream()` (or
-  leaving its loop) destroys them.
+- Closing the cursor waits for streams being read; `close({ force: true })`,
+  destroying a `stream()` (or leaving its loop) and releasing a pooled connection
+  destroy them instead.
+- A LOB stream can't be sent as a parameter on the connection that is reading it
+  (its chunks would queue behind the statement): use another connection, or read
+  it into a `Buffer` first.
 
 `lobs: 'stream'` works with `cursor()`, `stream()` and `PreparedStatement.open()`.
 `query()` and `call()` refuse it, since they read every row before returning.
@@ -242,8 +251,12 @@ await conn.execute('INSERT INTO app.notes (id, body) VALUES (?, ?)', [
 
 A stream can only go to a BLOB, CLOB, DBCLOB or XML parameter. Where the server
 does not describe the parameter, a stream goes as BLOB: use `typed('CLOB', stream)`
-for text. If it fails part
-way, the statement is half sent and the connection is closed with that error.
+for text. The first chunk is read before anything is sent, so a stream that fails
+at once (a missing file) only fails the statement. If it fails part way, or the
+request is cancelled or times out while it is being sent, the statement is half
+sent and the connection is closed with that error. A stream the driver never
+started reading (the statement failed before it got there) is left as it was:
+destroy it yourself.
 
 ## Prepared statements
 
