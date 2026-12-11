@@ -1,16 +1,26 @@
-import { readFile } from 'node:fs/promises'
-import { Db2ConnectionError, Db2Error } from '../errors'
-import { checkIsolation, openSession, parseConnectionString } from '../session'
-import type { ClientInfo, ConnectOptions, IsolationLevel, ServerProfile, Session } from '../session'
+import { Db2Error } from '../errors'
+import { checkIsolation } from '../session'
+import type { ClientInfo, IsolationLevel, ServerProfile, Session } from '../session'
 import {
   PreparedStatement,
+  checkQueryOptions,
   commit,
   execute,
+  openQuery,
   query,
   rollback,
   setSpecialRegisters,
 } from '../statement'
-import type { ExecuteResult, QueryOptions, QueryResult } from '../statement'
+import type {
+  Cursor,
+  DefaultQueryOptions,
+  ExecuteResult,
+  QueryOptions,
+  QueryResult,
+  RowOf,
+} from '../statement'
+import { RowStream } from './stream'
+import type { StreamOptions } from './stream'
 import { executeArgs } from './arguments'
 import { runTransaction } from './transaction'
 import type { Transaction, TransactionOptions } from './transaction'
@@ -80,8 +90,15 @@ export class Connection {
    * `rowMode: 'array'`); `columns` describes them. A statement that returns
    * no rows is run too, and `rowCount` says how many rows it changed.
    */
-  query(sql: string, options?: QueryOptions): Promise<QueryResult>
-  query(sql: string, values: readonly unknown[], options?: QueryOptions): Promise<QueryResult>
+  query<O extends QueryOptions = DefaultQueryOptions>(
+    sql: string,
+    options?: O,
+  ): Promise<QueryResult<RowOf<O>>>
+  query<O extends QueryOptions = DefaultQueryOptions>(
+    sql: string,
+    values: readonly unknown[],
+    options?: O,
+  ): Promise<QueryResult<RowOf<O>>>
   query(
     sql: string,
     second?: readonly unknown[] | QueryOptions,
@@ -93,6 +110,63 @@ export class Connection {
     } catch (err) {
       return Promise.reject(err)
     }
+  }
+
+  /**
+   * Open a cursor on a query, to read its rows a block at a time
+   * (`next()`, `nextRows()`, `for await`) with `columns` known up front.
+   * Close it, or read it to the end, to free its server cursor. A statement
+   * that returns no rows is refused without being run.
+   */
+  cursor<O extends QueryOptions = DefaultQueryOptions>(
+    sql: string,
+    options?: O,
+  ): Promise<Cursor<RowOf<O>>>
+  cursor<O extends QueryOptions = DefaultQueryOptions>(
+    sql: string,
+    values: readonly unknown[],
+    options?: O,
+  ): Promise<Cursor<RowOf<O>>>
+  cursor(
+    sql: string,
+    second?: readonly unknown[] | QueryOptions,
+    third?: QueryOptions,
+  ): Promise<Cursor> {
+    try {
+      const [values, options] = executeArgs(second, third)
+      return openQuery(sessionOf(this), sql, values, options)
+    } catch (err) {
+      return Promise.reject(err)
+    }
+  }
+
+  /**
+   * The rows of a query as a Node `Readable` in object mode, which is also
+   * an async iterable: `for await (const row of conn.stream(sql))`. The
+   * query opens on the first read; leaving the loop early, or destroying
+   * the stream, closes the cursor on the server. Errors come as the
+   * stream's `'error'` (or the loop's exception). A statement that returns
+   * no rows is refused without being run.
+   */
+  stream<O extends QueryOptions & StreamOptions = DefaultQueryOptions>(
+    sql: string,
+    options?: O,
+  ): RowStream<RowOf<O>>
+  stream<O extends QueryOptions & StreamOptions = DefaultQueryOptions>(
+    sql: string,
+    values: readonly unknown[],
+    options?: O,
+  ): RowStream<RowOf<O>>
+  stream(
+    sql: string,
+    second?: readonly unknown[] | (QueryOptions & StreamOptions),
+    third?: QueryOptions & StreamOptions,
+  ): RowStream {
+    const [values, options] = executeArgs(second, third)
+    const session = sessionOf(this)
+    checkQueryOptions(options)
+    const { highWaterMark, ...queryOptions } = options
+    return new RowStream(() => openQuery(session, sql, values, queryOptions), { highWaterMark })
   }
 
   /**
@@ -210,45 +284,4 @@ export class Connection {
   private checkNoTransaction(action: string) {
     if (this.#inTransaction) throw new Db2Error(`cannot ${action} while a transaction() is running`)
   }
-}
-
-/**
- * Connect to a Db2 database, with an options object or a CLI-style
- * connection string (`DATABASE=...;HOSTNAME=...;PORT=...;UID=...;PWD=...`).
- */
-export async function connect(options: ConnectOptions | string): Promise<Connection> {
-  const resolved = await resolveOptions(options)
-  const session = await openSession(resolved)
-  try {
-    await setSpecialRegisters(
-      session,
-      {
-        schema: resolved.currentSchema,
-        path: resolved.currentPath,
-        clientInfo: resolved.clientInfo,
-      },
-      { signal: resolved.signal },
-    )
-  } catch (err) {
-    session.destroy()
-    throw err
-  }
-  return Connection.fromSession(session)
-}
-
-async function resolveOptions(options: ConnectOptions | string): Promise<ConnectOptions> {
-  if (typeof options !== 'string') return options
-  const { sslServerCertificate, ...parsed } = parseConnectionString(options)
-  if (sslServerCertificate === undefined) return parsed
-  let ca: Buffer
-  try {
-    ca = await readFile(sslServerCertificate)
-  } catch (cause) {
-    throw new Db2ConnectionError(
-      'CONNECT_FAILED',
-      `cannot read SSLServerCertificate ${sslServerCertificate}: ${(cause as Error).message}`,
-      { cause },
-    )
-  }
-  return { ...parsed, ssl: { ca } }
 }

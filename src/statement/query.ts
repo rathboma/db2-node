@@ -7,7 +7,8 @@ import type { RequestOptions, Session } from '../session'
 import { Cursor } from './cursor'
 import { readDescription } from './describe'
 import { executeImmediate } from './execute-immediate'
-import { blockOptions } from './options'
+import { Db2Error } from '../errors'
+import { blockOptions, checkQueryOptions } from './options'
 import type { QueryOptions } from './options'
 import { PreparedStatement, openedCursor, sectionTarget, sqlText } from './prepared-statement'
 import { warningsOf } from './result'
@@ -16,8 +17,8 @@ import type { ResultRow } from './rows'
 import { commitEntry } from './unit-of-work'
 
 /** Everything a statement returned: rows and columns for a query, a row count otherwise. */
-export interface QueryResult {
-  rows: ResultRow[]
+export interface QueryResult<T extends ResultRow = ResultRow> {
+  rows: T[]
   /** Result columns; empty for statements that return no rows. */
   columns: ColumnDescriptor[]
   /** Rows changed, for statements that return no rows; the number of rows for a query. */
@@ -66,6 +67,34 @@ export async function openCursor(
   }
 }
 
+/**
+ * Open a cursor on a query, for reading rows a block at a time. A statement
+ * that returns no rows is refused before it runs (it is prepared to find
+ * out, and the section given back), so nothing is changed by mistake.
+ */
+export async function openQuery(
+  session: Session,
+  sql: string,
+  values: readonly unknown[] = [],
+  options: QueryOptions = {},
+): Promise<Cursor> {
+  if (!Array.isArray(values)) throw new TypeError('parameter values must be an array')
+  checkQueryOptions(options)
+  if (values.length === 0 && looksLikeQuery(sql)) return prepareAndOpen(session, sql, options)
+  const stmt = await PreparedStatement.prepare(session, sql, options)
+  try {
+    if (!stmt.isQuery)
+      throw new Db2Error('the statement returns no rows: use execute() or query() to run it')
+    // The statement (and its section) goes when the cursor closes.
+    const cursor = await stmt.open(values, options, () => void stmt.close().catch(() => {}))
+    cursor.warnings.unshift(...stmt.warnings)
+    return cursor
+  } catch (err) {
+    await stmt.close().catch(() => {})
+    throw err
+  }
+}
+
 /** Run `sql` and read every row. */
 export async function query(
   session: Session,
@@ -74,6 +103,7 @@ export async function query(
   options: QueryOptions = {},
 ): Promise<QueryResult> {
   if (!Array.isArray(values)) throw new TypeError('parameter values must be an array')
+  checkQueryOptions(options)
   const { cursor, result, warnings } = await openCursor(session, sql, values, options)
   if (!cursor)
     return {

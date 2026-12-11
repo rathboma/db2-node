@@ -14,6 +14,7 @@ import {
 import type { BlockOptions, SectionTarget } from '../protocol/commands'
 import { parseRowDescriptor } from '../protocol/fdoca'
 import { RowDecoder, parseSqlcard } from '../protocol/sql'
+import { typeOptions } from '../types'
 import type { ColumnDescriptor, Row, SqlCa } from '../protocol/sql'
 import { replyGroups } from '../session'
 import type { RequestOptions, Session } from '../session'
@@ -40,10 +41,10 @@ const QUERY_ENDS = new Set<number>([CP.ENDQRYRM, CP.ABNUOWRM, CP.QRYNOPRM])
  * section is given back once the cursor is closed on the server (or the
  * session is gone).
  */
-export class Cursor implements AsyncIterable<ResultRow> {
+export class Cursor<T extends ResultRow = ResultRow> implements AsyncIterable<T> {
   /** Warnings from opening and fetching (positive SQLCODEs). */
   readonly warnings: SqlWarning[] = []
-  private readonly shape: (row: Row) => ResultRow
+  private readonly shape: (row: Row) => T
   private readonly blocks: BlockOptions
   private decoder: RowDecoder | undefined
   private rows: Row[] = []
@@ -68,7 +69,7 @@ export class Cursor implements AsyncIterable<ResultRow> {
     private readonly options: QueryOptions,
     private readonly onClose: () => void,
   ) {
-    this.shape = rowShaper(columns, options.rowMode)
+    this.shape = rowShaper(columns, options.rowMode) as (row: Row) => T
     this.blocks = blockOptions(options)
   }
 
@@ -103,7 +104,7 @@ export class Cursor implements AsyncIterable<ResultRow> {
   }
 
   /** The next row, or undefined after the last one (the cursor is then closed). */
-  next(options: RequestOptions = {}): Promise<ResultRow | undefined> {
+  next(options: RequestOptions = {}): Promise<T | undefined> {
     return this.serial(() => this.nextRow(options))
   }
 
@@ -111,7 +112,7 @@ export class Cursor implements AsyncIterable<ResultRow> {
    * The rows already fetched, or the next block's rows; an empty array
    * after the last row. Lets a caller take rows a block at a time.
    */
-  nextRows(options: RequestOptions = {}): Promise<ResultRow[]> {
+  nextRows(options: RequestOptions = {}): Promise<T[]> {
     return this.serial(async () => {
       if (this.index >= this.rows.length) {
         const first = await this.nextRow(options)
@@ -122,9 +123,9 @@ export class Cursor implements AsyncIterable<ResultRow> {
     })
   }
 
-  [Symbol.asyncIterator](): AsyncIterator<ResultRow> {
+  [Symbol.asyncIterator](): AsyncIterator<T> {
     return {
-      next: async (): Promise<IteratorResult<ResultRow>> => {
+      next: async (): Promise<IteratorResult<T>> => {
         try {
           const row = await this.next(this.options)
           return row === undefined ? { done: true, value: undefined } : { done: false, value: row }
@@ -133,7 +134,7 @@ export class Cursor implements AsyncIterable<ResultRow> {
           throw err
         }
       },
-      return: async (): Promise<IteratorResult<ResultRow>> => {
+      return: async (): Promise<IteratorResult<T>> => {
         await this.close()
         return { done: true, value: undefined }
       },
@@ -156,7 +157,7 @@ export class Cursor implements AsyncIterable<ResultRow> {
     return result
   }
 
-  private async nextRow(options: RequestOptions): Promise<ResultRow | undefined> {
+  private async nextRow(options: RequestOptions): Promise<T | undefined> {
     while (this.index >= this.rows.length) {
       if (this.closed) return undefined
       if (this.pendingError) {
@@ -175,7 +176,7 @@ export class Cursor implements AsyncIterable<ResultRow> {
     return this.shape(row)
   }
 
-  private drain(): ResultRow[] {
+  private drain(): T[] {
     const out = this.rows.slice(this.index).map(this.shape)
     this.rows = []
     this.index = 0
@@ -320,7 +321,7 @@ export class Cursor implements AsyncIterable<ResultRow> {
       littleEndian: server.littleEndian,
       ccsids: server.ccsids,
       sqlcaCodec: this.session.sql.reply.sqlcard.codec,
-      types: this.options.types,
+      types: typeOptions(this.session.types, this.options.types),
     })
   }
 

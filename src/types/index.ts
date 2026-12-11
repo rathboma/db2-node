@@ -1,5 +1,5 @@
 // Db2 data type codecs, one file per type family. See README.md#data-types.
-export { DEFAULT_TYPE_OPTIONS, typeOptions } from './options'
+export { DEFAULT_TYPE_OPTIONS, checkTypeOptions, typeOptions } from './options'
 export type { TypeOptions } from './options'
 export { SqlType, sqlTypeName, sqlTypeNullable } from './sql-types'
 export {

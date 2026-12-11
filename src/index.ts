@@ -2,15 +2,18 @@
 export { VERSION } from './version'
 export type { TraceOption, TraceSink } from './trace'
 export { Connection, Transaction, connect } from './client'
-export type { ExecuteOptions, TransactionOptions } from './client'
+export type { ExecuteOptions, RowStream, StreamOptions, TransactionOptions } from './client'
 export type {
   Cursor,
+  DefaultQueryOptions,
   ExecuteResult,
+  ObjectRow,
   PreparedStatement,
   QueryOptions,
   QueryResult,
   ResultRow,
   RowMode,
+  RowOf,
   SqlWarning,
 } from './statement'
 export type { ColumnDescriptor } from './protocol/sql'

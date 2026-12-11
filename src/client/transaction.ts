@@ -1,7 +1,13 @@
 import { Db2Error, Db2SqlError } from '../errors'
 import type { IsolationLevel, Session } from '../session'
 import { commit, execute, query, rollback } from '../statement'
-import type { ExecuteResult, QueryOptions, QueryResult } from '../statement'
+import type {
+  DefaultQueryOptions,
+  ExecuteResult,
+  QueryOptions,
+  QueryResult,
+  RowOf,
+} from '../statement'
 import type { ExecuteOptions } from './connection'
 import { executeArgs } from './arguments'
 
@@ -45,8 +51,15 @@ export class Transaction {
   }
 
   /** Run an SQL statement in this transaction and read every row. */
-  query(sql: string, options?: QueryOptions): Promise<QueryResult>
-  query(sql: string, values: readonly unknown[], options?: QueryOptions): Promise<QueryResult>
+  query<O extends QueryOptions = DefaultQueryOptions>(
+    sql: string,
+    options?: O,
+  ): Promise<QueryResult<RowOf<O>>>
+  query<O extends QueryOptions = DefaultQueryOptions>(
+    sql: string,
+    values: readonly unknown[],
+    options?: O,
+  ): Promise<QueryResult<RowOf<O>>>
   query(
     sql: string,
     second?: readonly unknown[] | QueryOptions,

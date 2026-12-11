@@ -1,3 +1,4 @@
+import { checkTypeOptions } from '../types'
 import type { TypeOptions } from '../types'
 import type { RequestOptions } from '../session'
 
@@ -14,6 +15,9 @@ export interface QueryOptions extends RequestOptions {
   prefetchBlocks?: number
 }
 
+/** Options type used when none are given: rows are objects. */
+export type DefaultQueryOptions = { rowMode?: 'object' }
+
 export const DEFAULT_BLOCK_SIZE = 256 * 1024
 
 /** Block options for OPNQRY/CNTQRY from query options. */
@@ -22,4 +26,14 @@ export function blockOptions(options: QueryOptions): { blockSize: number; extraB
     blockSize: options.blockSize ?? DEFAULT_BLOCK_SIZE,
     extraBlocks: options.prefetchBlocks ?? 0,
   }
+}
+
+/** Check the options of a query before anything is sent. */
+export function checkQueryOptions(options: QueryOptions): void {
+  if (options === null || typeof options !== 'object')
+    throw new TypeError('options must be an object')
+  const { rowMode } = options
+  if (rowMode !== undefined && rowMode !== 'object' && rowMode !== 'array')
+    throw new RangeError("rowMode must be 'object' or 'array'")
+  checkTypeOptions(options.types)
 }

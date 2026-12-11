@@ -3,6 +3,7 @@ import { buildRequestChain, collectReplies, DssType } from '../protocol/dss'
 import type { ChainEntry, ReplyCollector } from '../protocol/dss'
 import type { DdmObject } from '../protocol/ddm'
 import type { Transport } from '../transport'
+import type { TypeOptions } from '../types'
 import { handshake } from './handshake'
 import { replyGroups } from './replies'
 import type { ClientInfo, NormalizedOptions } from './options'
@@ -70,6 +71,8 @@ export class Session {
    * SQL text are not tracked.
    */
   readonly registers: SessionRegisters = {}
+  /** Type mapping from the connect options; a query's own options win field by field. */
+  types: Partial<TypeOptions> = {}
 
   private constructor(private readonly transport: Transport) {
     // A server that drops an idle connection fails the session right away.
@@ -106,6 +109,7 @@ export class Session {
     }
     session.autocommit = options.autocommit
     session.isolation = options.isolation
+    session.types = options.types
     session.stateValue = 'ready'
     return session
   }

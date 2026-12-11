@@ -18,8 +18,9 @@ import { replyGroups } from '../session'
 import type { RequestOptions, Session } from '../session'
 import { Cursor } from './cursor'
 import { readDescription } from './describe'
-import { blockOptions } from './options'
-import type { QueryOptions } from './options'
+import { blockOptions, checkQueryOptions } from './options'
+import type { DefaultQueryOptions, QueryOptions } from './options'
+import type { RowOf } from './rows'
 import { executeResult, warningsOf } from './result'
 import type { ExecuteResult, SqlWarning } from './result'
 import { checkEndUnitOfWork, commitEntry } from './unit-of-work'
@@ -132,12 +133,13 @@ export class PreparedStatement {
    * autocommit on, the open is committed in the same round trip; the
    * cursor stays open, as the NULLID packages hold cursors over commits.
    */
-  async open(
+  async open<O extends QueryOptions = DefaultQueryOptions>(
     values: readonly unknown[] = [],
-    options: QueryOptions = {},
+    options: O = {} as O,
     afterClose: () => void = () => {},
-  ): Promise<Cursor> {
+  ): Promise<Cursor<RowOf<O>>> {
     this.checkOpen()
+    checkQueryOptions(options)
     if (this.cursor && !this.cursor.done) {
       throw new Db2Error('close the open cursor of this statement before opening another')
     }
@@ -151,10 +153,11 @@ export class PreparedStatement {
     const autocommit = this.session.autocommit
     if (autocommit) entries.push(commitEntry())
     const groups = replyGroups(await this.session.request(entries, options))
-    this.cursor = await openedCursor(this.session, groups, autocommit, () =>
+    const cursor = await openedCursor(this.session, groups, autocommit, () =>
       Cursor.fromOpenReplies(this.session, target, this.columns, groups[0]!, options, afterClose),
     )
-    return this.cursor
+    this.cursor = cursor
+    return cursor as Cursor<RowOf<O>>
   }
 
   /** Close any open cursor and give the section back. Safe to call twice. */
