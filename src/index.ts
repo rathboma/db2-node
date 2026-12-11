@@ -4,12 +4,15 @@ export type { TraceOption, TraceSink } from './trace'
 export { Connection, Transaction, connect } from './client'
 export type { ExecuteOptions, TransactionOptions } from './client'
 export type {
+  CallOptions,
+  CallResult,
   Cursor,
   ExecuteResult,
   PreparedStatement,
   QueryOptions,
   QueryResult,
   ResultRow,
+  ResultSet,
   RowMode,
   SqlWarning,
 } from './statement'

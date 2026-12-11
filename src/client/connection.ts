@@ -4,13 +4,20 @@ import { checkIsolation, openSession, parseConnectionString } from '../session'
 import type { ClientInfo, ConnectOptions, IsolationLevel, ServerProfile, Session } from '../session'
 import {
   PreparedStatement,
+  call,
   commit,
   execute,
   query,
   rollback,
   setSpecialRegisters,
 } from '../statement'
-import type { ExecuteResult, QueryOptions, QueryResult } from '../statement'
+import type {
+  CallOptions,
+  CallResult,
+  ExecuteResult,
+  QueryOptions,
+  QueryResult,
+} from '../statement'
 import { executeArgs } from './arguments'
 import { runTransaction } from './transaction'
 import type { Transaction, TransactionOptions } from './transaction'
@@ -90,6 +97,27 @@ export class Connection {
     try {
       const [values, options] = executeArgs(second, third)
       return query(sessionOf(this), sql, values, options)
+    } catch (err) {
+      return Promise.reject(err)
+    }
+  }
+
+  /**
+   * Call a stored procedure: `CALL proc(?, ?)`. OUT and INOUT values come
+   * back in `outParameters` (by parameter name), and every result set is
+   * read into `resultSets`. Give one value per marker; OUT ones are ignored.
+   * Under autocommit the call is committed once its result sets are read.
+   */
+  call(sql: string, options?: CallOptions): Promise<CallResult>
+  call(sql: string, values: readonly unknown[], options?: CallOptions): Promise<CallResult>
+  call(
+    sql: string,
+    second?: readonly unknown[] | CallOptions,
+    third?: CallOptions,
+  ): Promise<CallResult> {
+    try {
+      const [values, options] = executeArgs(second, third)
+      return call(sessionOf(this), sql, values, options)
     } catch (err) {
       return Promise.reject(err)
     }

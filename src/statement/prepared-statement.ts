@@ -1,5 +1,4 @@
 import { Db2Error } from '../errors'
-import { CP } from '../protocol/ddm'
 import type { DdmObject } from '../protocol/ddm'
 import { DssType } from '../protocol/dss'
 import type { ChainEntry } from '../protocol/dss'
@@ -12,14 +11,16 @@ import {
   expectSqlcard,
 } from '../protocol/commands'
 import type { PackageSection, SectionTarget } from '../protocol/commands'
-import { encodeSqldta } from '../protocol/sql'
 import type { ColumnDescriptor, SqlCa } from '../protocol/sql'
 import { replyGroups } from '../session'
 import type { RequestOptions, Session } from '../session'
+import { looksLikeCall, runCall } from './call'
+import type { CallOptions, CallResult } from './call'
 import { Cursor } from './cursor'
 import { readDescription } from './describe'
 import { blockOptions } from './options'
 import type { QueryOptions } from './options'
+import { isOutput, parameterData } from './parameters'
 import { executeResult, warningsOf } from './result'
 import type { ExecuteResult, SqlWarning } from './result'
 import { checkEndUnitOfWork, commitEntry } from './unit-of-work'
@@ -96,6 +97,23 @@ export class PreparedStatement {
     return this.columns.length > 0
   }
 
+  /** True for a CALL: run it with `call()` to get OUT values and result sets. */
+  get isCall(): boolean {
+    return looksLikeCall(this.sql) || this.parameters.some(isOutput)
+  }
+
+  /**
+   * Run a CALL: OUT and INOUT values come back in `outParameters`, and the
+   * procedure's result sets are read in full (unless `resultSets: false`).
+   * `values` has one entry per marker; OUT entries are ignored.
+   */
+  async call(values: readonly unknown[] = [], options: CallOptions = {}): Promise<CallResult> {
+    this.checkOpen()
+    if (this.isQuery) throw new Db2Error('the statement returns rows: use open() or query()')
+    const target = sectionTarget(this.session, this.section)
+    return runCall(this.session, target, this.parameters, values, options)
+  }
+
   /**
    * Run a statement that returns no rows (EXCSQLSTT with the values as
    * SQLDTA), committing it when autocommit is on.
@@ -106,6 +124,8 @@ export class PreparedStatement {
   ): Promise<ExecuteResult> {
     this.checkOpen()
     if (this.isQuery) throw new Db2Error('the statement returns rows: use open() or query()')
+    // A CALL's result sets are not asked for; its OUT values are returned.
+    if (this.isCall) return this.call(values, { ...options, resultSets: false })
     const target = sectionTarget(this.session, this.section)
     const entries: ChainEntry[] = [
       request(buildExcsqlstt(target, { allowCommit: this.session.transaction.sqlCommitAllowed })),
@@ -117,13 +137,7 @@ export class PreparedStatement {
     return withCommit(this.session, groups, autocommit, () => {
       const replies = groups[0]!
       const options = { ...this.session.sql.reply, context: 'executing SQL' }
-      const result = executeResult(expectSqlcard(replies, options))
-      // Result sets of a CALL come with procedures (#60); until then refuse
-      // them rather than leave their cursors open.
-      if (replies.some((o) => o.codePoint === CP.RSLSETRM || o.codePoint === CP.OPNQRYRM)) {
-        throw new Db2Error('the statement returned result sets, which are not supported yet')
-      }
-      return result
+      return executeResult(expectSqlcard(replies, options))
     })
   }
 
@@ -169,17 +183,7 @@ export class PreparedStatement {
   }
 
   private parameterData(values: readonly unknown[]): ChainEntry[] {
-    if (!Array.isArray(values)) throw new TypeError('parameter values must be an array')
-    if (values.length !== this.parameters.length) {
-      throw new RangeError(
-        `the statement has ${this.parameters.length} parameters, ${values.length} values given`,
-      )
-    }
-    if (values.length === 0) return []
-    const { sqldta, extdta } = encodeSqldta(values, this.parameters, {
-      littleEndian: this.session.server.littleEndian,
-    })
-    return [data(sqldta), ...extdta.map(data)]
+    return parameterData(this.session, this.parameters, values)
   }
 
   private checkOpen() {

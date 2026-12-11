@@ -1,7 +1,13 @@
 import { Db2Error, Db2SqlError } from '../errors'
 import type { IsolationLevel, Session } from '../session'
-import { commit, execute, query, rollback } from '../statement'
-import type { ExecuteResult, QueryOptions, QueryResult } from '../statement'
+import { call, commit, execute, query, rollback } from '../statement'
+import type {
+  CallOptions,
+  CallResult,
+  ExecuteResult,
+  QueryOptions,
+  QueryResult,
+} from '../statement'
 import type { ExecuteOptions } from './connection'
 import { executeArgs } from './arguments'
 
@@ -55,6 +61,20 @@ export class Transaction {
     return this.track(() => {
       const [values, options] = executeArgs(second, third)
       return query(this.session, sql, values, options)
+    })
+  }
+
+  /** Call a stored procedure in this transaction; see Connection.call. */
+  call(sql: string, options?: CallOptions): Promise<CallResult>
+  call(sql: string, values: readonly unknown[], options?: CallOptions): Promise<CallResult>
+  call(
+    sql: string,
+    second?: readonly unknown[] | CallOptions,
+    third?: CallOptions,
+  ): Promise<CallResult> {
+    return this.track(() => {
+      const [values, options] = executeArgs(second, third)
+      return call(this.session, sql, values, options)
     })
   }
 
