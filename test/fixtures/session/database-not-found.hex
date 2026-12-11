@@ -1,0 +1,65 @@
+# Database that does not exist.
+# Recorded from Db2 LUW 11.5.8 (ibmcom/db2:11.5.8.0) by the db2-node session.
+# The sent bytes hold a random correlation token and the client host name;
+# tests match replies, not requests. Credentials are masked with * bytes.
+
+@send
+# RQSDSS corr=1 chained len=83 @0000
+#   X'1041' len=77 @0006
+#     X'115E' len=12 @000a  84 82 f2 60 95 96 84 85  |...`....|
+#     X'116D' len=6 @0016  a5 94  |..|
+#     X'115A' len=12 @001c  c4 d5 c3 f0 f0 f0 f0 f0  |........|
+#     X'1404' len=28 @0028  14 03 00 0a 24 07 00 0b 14 74 00 05 24 0f 00 0c 14 40 00 0a 1c 08 04 b8  |....$....t..$....@......|
+#     X'1147' len=15 @0044  d8 c4 c2 f2 61 d5 d6 c4 c5 d1 e2  |....a......|
+# RQSDSS corr=2 len=38 @0053
+#   ACCSEC (X'106D') len=32 @0059
+#     X'11A2' len=6 @005d  00 03  |..|
+#     X'2110' len=22 @0063  d5 d6 c4 c2 40 40 40 40 40 40 40 40 40 40 40 40 40 40  |....@@@@@@@@@@@@@@|
+00 53 d0 41 00 01 00 4d 10 41 00 0c 11 5e 84 82
+f2 60 95 96 84 85 00 06 11 6d a5 94 00 0c 11 5a
+c4 d5 c3 f0 f0 f0 f0 f0 00 1c 14 04 14 03 00 0a
+24 07 00 0b 14 74 00 05 24 0f 00 0c 14 40 00 0a
+1c 08 04 b8 00 0f 11 47 d8 c4 c2 f2 61 d5 d6 c4
+c5 d1 e2 00 26 d0 01 00 02 00 20 10 6d 00 06 11
+a2 00 03 00 16 21 10 d5 d6 c4 c2 40 40 40 40 40
+40 40 40 40 40 40 40 40 40
+
+@recv
+# OBJDSS corr=1 chained len=117 @0000
+#   X'1443' len=111 @0006
+#     X'115E' len=36 @000a  84 82 f2 89 95 a2 a3 f1 84 82 f2 81 87 85 95 a3 f0 f0 f0 f0 f5 f2 f6 f6 6c c6 c5 c4 6c d5 f0 f0  |........................l...l...|
+#     X'1404' len=28 @002e  14 03 00 0a 24 07 00 0a 14 74 00 05 24 0f 00 08 14 40 00 0a 1c 08 00 00  |....$....t..$....@......|
+#     X'1147' len=19 @004a  d8 c4 c2 f2 61 d3 c9 d5 e4 e7 e7 f8 f6 f6 f4  |....a..........|
+#     X'116D' len=12 @005d  84 82 f2 89 95 a2 a3 f1  |........|
+#     X'115A' len=12 @0069  e2 d8 d3 f1 f1 f0 f5 f8  |........|
+00 75 d0 43 00 01 00 6f 14 43 00 24 11 5e 84 82
+f2 89 95 a2 a3 f1 84 82 f2 81 87 85 95 a3 f0 f0
+f0 f0 f5 f2 f6 f6 6c c6 c5 c4 6c d5 f0 f0 00 1c
+14 04 14 03 00 0a 24 07 00 0a 14 74 00 05 24 0f
+00 08 14 40 00 0a 1c 08 00 00 00 13 11 47 d8 c4
+c2 f2 61 d3 c9 d5 e4 e7 e7 f8 f6 f6 f4 00 0c 11
+6d 84 82 f2 89 95 a2 a3 f1 00 0c 11 5a e2 d8 d3
+f1 f1 f0 f5 f8
+
+@recv
+# RPYDSS corr=2 len=254 @0000
+#   X'2211' len=248 @0006
+#     X'1149' len=6 @000a  00 08  |..|
+#     X'2110' len=22 @0010  d5 d6 c4 c2 40 40 40 40 40 40 40 40 40 40 40 40 40 40  |....@@@@@@@@@@@@@@|
+#     X'1153' len=216 @0026  c6 e4 d5 c3 e3 c9 d6 d5 40 c9 c4 40 7e 40 f0 f0 f1 f3 40 6b 40 d7 d9 d6 c2 c5 40 d7 d6 c9 d5 e3 40 7e 40 f0 f6 f4 f6 40 6b 40 e3 d9 c1 c3 c5 40 d7 d6 c9 d5 e3 40 7e 40 f0 f1 f4 f0 40 6b 40 e2 ... +148 bytes  |........@..@~@....@k@.....@.....@~@....@k@.....@.....@~@....@k@.|
+00 fe d0 02 00 02 00 f8 22 11 00 06 11 49 00 08
+00 16 21 10 d5 d6 c4 c2 40 40 40 40 40 40 40 40
+40 40 40 40 40 40 00 d8 11 53 c6 e4 d5 c3 e3 c9
+d6 d5 40 c9 c4 40 7e 40 f0 f0 f1 f3 40 6b 40 d7
+d9 d6 c2 c5 40 d7 d6 c9 d5 e3 40 7e 40 f0 f6 f4
+f6 40 6b 40 e3 d9 c1 c3 c5 40 d7 d6 c9 d5 e3 40
+7e 40 f0 f1 f4 f0 40 6b 40 e2 e4 c2 c3 d6 c4 c5
+f1 40 7e 40 c6 c6 c6 c6 c6 c6 c6 c6 f8 f0 f0 f5
+f0 f0 f6 c4 6b 40 e2 e4 c2 c3 d6 c4 c5 f2 40 7e
+40 f0 f0 f0 f0 f0 f0 f0 f0 f0 f0 f0 f0 f0 f0 f0
+f0 6b 40 e2 e4 c2 c3 d6 c4 c5 f3 40 7e 40 f0 f0
+f0 f0 f0 f0 f0 f0 f0 f0 f0 f0 f0 f0 f0 f0 6b 40
+c5 d9 d9 d6 d9 40 d4 e2 c7 40 7e 40 e2 d8 d3 c1
+d4 7a 40 d9 c4 c2 d5 c1 d4 40 84 96 85 a2 40 95
+96 a3 40 84 85 86 89 95 85 40 81 95 40 85 a7 89
+a2 a3 89 95 87 40 84 81 a3 81 82 81 a2 85

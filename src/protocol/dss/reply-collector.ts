@@ -15,6 +15,7 @@ import type { Dss } from './types'
 export class ReplyCollector {
   private readonly byCorrelation = new Map<number, Dss[]>()
   private readonly order: Dss[] = []
+  private readonly stray: Dss[] = []
   private last = -1
   private done = false
 
@@ -39,6 +40,14 @@ export class ReplyCollector {
     return this.byCorrelation.get(correlationId) ?? []
   }
 
+  /**
+   * Reply DSSs with correlation id 0: the server sends these when it cannot
+   * tie an error to a request, e.g. MGRLVLRM for a manager level conflict.
+   */
+  get unattributed(): readonly Dss[] {
+    return this.stray
+  }
+
   /** Expected correlation ids that got no reply. Meaningful once complete. */
   get missing(): number[] {
     return this.expected.filter((id) => this.byCorrelation.get(id)!.length === 0)
@@ -55,6 +64,12 @@ export class ReplyCollector {
       })
     if (dss.type === DssType.REQUEST || dss.type === DssType.REQUEST_NO_REPLY) {
       throw new Db2ProtocolError(`server sent a request DSS (type ${dss.type}) as a reply`)
+    }
+    if (dss.correlationId === 0 && !this.byCorrelation.has(0)) {
+      this.stray.push(dss)
+      this.order.push(dss)
+      this.done = !dss.chained
+      return this.done
     }
     const list = this.byCorrelation.get(dss.correlationId)
     if (!list) {

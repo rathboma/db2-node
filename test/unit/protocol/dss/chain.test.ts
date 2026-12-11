@@ -115,6 +115,15 @@ describe('ReplyCollector', () => {
     expect(collector.missing).toEqual([2, 3])
   })
 
+  it('keeps replies with correlation id 0 apart, as the server uses it for errors it cannot place', () => {
+    const c = new ReplyCollector([1, 2])
+    c.add(decode(reply(DssType.REPLY, 1, true)))
+    expect(c.add(decode(reply(DssType.REPLY, 0, false, 0x1210)))).toBe(true)
+    expect(c.unattributed).toHaveLength(1)
+    expect(c.all).toHaveLength(2)
+    expect(c.missing).toEqual([2])
+  })
+
   it('rejects replies that do not belong to the chain', () => {
     const c = new ReplyCollector([1, 2])
     expect(() => c.add(decode(reply(DssType.REPLY, 9, false)))).toThrow(/correlation id 9/)
