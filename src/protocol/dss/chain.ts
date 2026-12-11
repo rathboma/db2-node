@@ -78,5 +78,8 @@ export function buildRequestChain(
     const id = correlationIds[i]!
     if (entry.type === DssType.REQUEST && !expectedReplies.includes(id)) expectedReplies.push(id)
   })
-  return { bytes: Buffer.concat(parts), correlationIds, expectedReplies }
+  const bytes = Buffer.concat(parts)
+  // The parts are copies; zero them, as a request may hold credentials.
+  for (const part of parts) part.fill(0)
+  return { bytes, correlationIds, expectedReplies }
 }

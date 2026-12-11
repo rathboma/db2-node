@@ -1,3 +1,5 @@
+import { Db2Error } from './db2-error'
+
 /**
  * Character encoding errors raised by src/encoding/.
  *
@@ -7,15 +9,10 @@
  */
 export type EncodingOperation = 'decode' | 'encode'
 
-// TODO: extend Db2Error once it exists in src/errors/ (wire layer, #17).
-export class EncodingError extends Error {
-  override name = 'EncodingError'
-}
+export class EncodingError extends Db2Error {}
 
 /** No codec exists for the CCSID, or it cannot perform the operation. */
 export class UnsupportedCcsidError extends EncodingError {
-  override name = 'UnsupportedCcsidError'
-
   constructor(
     readonly ccsid: number,
     readonly operation?: EncodingOperation,

@@ -1,0 +1,52 @@
+# An AUTHENTICATION=SERVER_ENCRYPT instance refuses USRIDPWD.
+# Recorded from Db2 LUW 11.5.8 (ibmcom/db2:11.5.8.0) by the db2-node session.
+# The sent bytes hold a random correlation token and the client host name;
+# tests match replies, not requests. Credentials are masked with * bytes.
+
+@send
+# RQSDSS corr=1 chained len=83 @0000
+#   X'1041' len=77 @0006
+#     X'115E' len=12 @000a  84 82 f2 60 95 96 84 85  |...`....|
+#     X'116D' len=6 @0016  a5 94  |..|
+#     X'115A' len=12 @001c  c4 d5 c3 f0 f0 f0 f0 f0  |........|
+#     X'1404' len=28 @0028  14 03 00 0a 24 07 00 0b 14 74 00 05 24 0f 00 0c 14 40 00 0a 1c 08 04 b8  |....$....t..$....@......|
+#     X'1147' len=15 @0044  d8 c4 c2 f2 61 d5 d6 c4 c5 d1 e2  |....a......|
+# RQSDSS corr=2 len=38 @0053
+#   ACCSEC (X'106D') len=32 @0059
+#     X'11A2' len=6 @005d  00 03  |..|
+#     X'2110' len=22 @0063  e3 c5 e2 e3 c4 c2 40 40 40 40 40 40 40 40 40 40 40 40  |......@@@@@@@@@@@@|
+00 53 d0 41 00 01 00 4d 10 41 00 0c 11 5e 84 82
+f2 60 95 96 84 85 00 06 11 6d a5 94 00 0c 11 5a
+c4 d5 c3 f0 f0 f0 f0 f0 00 1c 14 04 14 03 00 0a
+24 07 00 0b 14 74 00 05 24 0f 00 0c 14 40 00 0a
+1c 08 04 b8 00 0f 11 47 d8 c4 c2 f2 61 d5 d6 c4
+c5 d1 e2 00 26 d0 01 00 02 00 20 10 6d 00 06 11
+a2 00 03 00 16 21 10 e3 c5 e2 e3 c4 c2 40 40 40
+40 40 40 40 40 40 40 40 40
+
+@recv
+# OBJDSS corr=1 chained len=117 @0000
+#   X'1443' len=111 @0006
+#     X'115E' len=36 @000a  84 82 f2 89 95 a2 a3 f1 84 82 f2 81 87 85 95 a3 f0 f0 f0 f0 f5 f3 c2 f6 6c c6 c5 c4 6c d5 f0 f0  |........................l...l...|
+#     X'1404' len=28 @002e  14 03 00 0a 24 07 00 0a 14 74 00 05 24 0f 00 08 14 40 00 0a 1c 08 00 00  |....$....t..$....@......|
+#     X'1147' len=19 @004a  d8 c4 c2 f2 61 d3 c9 d5 e4 e7 e7 f8 f6 f6 f4  |....a..........|
+#     X'116D' len=12 @005d  84 82 f2 89 95 a2 a3 f1  |........|
+#     X'115A' len=12 @0069  e2 d8 d3 f1 f1 f0 f5 f8  |........|
+00 75 d0 43 00 01 00 6f 14 43 00 24 11 5e 84 82
+f2 89 95 a2 a3 f1 84 82 f2 81 87 85 95 a3 f0 f0
+f0 f0 f5 f3 c2 f6 6c c6 c5 c4 6c d5 f0 f0 00 1c
+14 04 14 03 00 0a 24 07 00 0a 14 74 00 05 24 0f
+00 08 14 40 00 0a 1c 08 00 00 00 13 11 47 d8 c4
+c2 f2 61 d3 c9 d5 e4 e7 e7 f8 f6 f6 f4 00 0c 11
+6d 84 82 f2 89 95 a2 a3 f1 00 0c 11 5a e2 d8 d3
+f1 f1 f0 f5 f8
+
+@recv
+# OBJDSS corr=2 len=33 @0000
+#   ACCSECRD (X'14AC') len=27 @0006
+#     X'11A2' len=10 @000a  00 07 00 09 00 0a  |......|
+#     X'11A4' len=5 @0014  01  |.|
+#     X'1909' len=8 @0019  00 01 00 02  |....|
+00 21 d0 03 00 02 00 1b 14 ac 00 0a 11 a2 00 07
+00 09 00 0a 00 05 11 a4 01 00 08 19 09 00 01 00
+02

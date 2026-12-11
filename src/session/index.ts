@@ -1,0 +1,12 @@
+// Session: one authenticated DRDA conversation. See README.md#4-session-srcsession.
+export { Session } from './session'
+export type { RequestOptions, SessionState } from './session'
+export { openSession } from './connect'
+export { handshake, CLIENT_PRODUCT_ID } from './handshake'
+export type { Exchange } from './handshake'
+export { normalizeOptions, describeOptions, DEFAULT_PORT } from './options'
+export type { ConnectOptions, NormalizedOptions, SecurityMechanism } from './options'
+export { parseConnectionString } from './connection-string'
+export { buildServerProfile, productVersion } from './server-profile'
+export type { ServerProfile } from './server-profile'
+export { classIsLittleEndian } from './server-profile'

@@ -7,8 +7,8 @@ IBM's own CLI/ODBC and JCC drivers use. There is no `libdb2`, no `node-gyp`, and
 no clidriver download, so it installs anywhere Node runs and bundles cleanly into
 Electron apps such as [Beekeeper Studio](https://github.com/beekeeper-studio/beekeeper-studio).
 
-> **Status:** early development. Project tooling is in place; the driver itself
-> is not usable yet. The work is tracked as GitHub issues: one parent issue per
+> **Status:** early development. The driver connects and authenticates (plain,
+> TLS, clear-text or encrypted password) but cannot run SQL yet. The work is tracked as GitHub issues: one parent issue per
 > work area (labelled `epic`) with a sub-issue for each task. See [Roadmap](#roadmap).
 
 ## Contents
@@ -67,7 +67,8 @@ any layer below it. Only the top layer is public.
 │ 1. Transport      socket / TLS, framing, timeouts             │  src/transport/
 └──────────────────────────────────────────────────────────────┘
 Shared (layer 0, used by every layer, imports none of them):
-  src/errors/   Db2Error and its subclasses (Db2ProtocolError, Db2ConnectionError, ...)
+  src/errors/   Db2Error and its subclasses (Db2ProtocolError, Db2ConnectionError,
+                Db2AuthenticationError, Db2ReplyError, EncodingError, ...)
   src/trace/    protocol trace logging
 ```
 
@@ -151,15 +152,57 @@ function: `excsat.ts`, `accsec.ts`, `secchk.ts`, `accrdb.ts`, `excsqlimm.ts`,
 objects and turned into `Db2Error`s in one place
 (`protocol/commands/reply-errors.ts`), using the error classes from `src/errors/`.
 
+- `parseReplyMessage()` reads the parameters every `*RM` shares (SVRCOD, RDBNAM,
+  SRVDGN, CODPNT, PRCCNVCD, SYNERRCD, SECCHKCD). `expectReply(replies, cp, ...)`
+  returns the reply a command wants, or throws what the server reported: the
+  first reply message with severity 8 (ERROR) or more, with its SQLCARD.
+- `replyError()` makes a `Db2ReplyError` (`reply`, `codePoint`, `severity`,
+  `sqlcode`, `sqlstate`, `diagnostic`), or a `Db2AuthenticationError` for a
+  SECCHKRM. SECCHKCD values map to codes such as `PASSWORD_INVALID`,
+  `PASSWORD_EXPIRED` and `USER_REVOKED`.
+- DDM character parameters are encoded with the session's DDM codec;
+  `RDBNAM` is padded to 18 bytes.
+
 ### 4. Session (`src/session/`)
 
 A `Session` is one authenticated DRDA conversation on one socket.
 
-- **State machine**: `connecting → exchanging attributes → authenticating →
-  accessing RDB → ready → closed`, with `busy` while a request chain is in flight.
+- **Opening**: `openSession(options)` checks the options (`normalizeOptions`),
+  opens the socket and runs `handshake()`; `Session.open(transport, options)`
+  does the same on a transport the caller made (tests use in-memory ones).
+  `connectTimeout` bounds the socket connect and, separately, the handshake.
+  Any failure destroys the transport.
+- **State machine**: `connecting → ready ⇄ busy → closed`, or `failed` when the
+  connection breaks or a reply chain is abandoned midway (a read error, or a
+  request aborted after it was sent), because the position in the stream is
+  then unknown. `onClose(listener)` reports both endings.
 - **Request queue**: DRDA allows one outstanding request chain per conversation.
-  The session serialises calls, assigns correlation ids, and lets the command layer
-  chain several DSSs (for example `PRPSQLSTT + OPNQRY`) into one round trip.
+  `session.request(entries, { signal })` serialises calls in order, assigns
+  correlation ids (wrapping at 65535), and returns the `ReplyCollector`, so the
+  command layer can chain several DSSs (for example `PRPSQLSTT + OPNQRY`) into
+  one round trip. A request aborted before it starts just rejects. Request
+  bytes are zeroed after they are written, as they may hold credentials.
+  `close({ timeout })` waits up to 30 s for queued requests, then closes the
+  socket, or drops it if they are still running (DRDA has no logout command;
+  the server rolls back an open unit of work). The transport's `onClosed()`
+  hook fails an idle session as soon as the server drops it. `onClose`
+  listeners run asynchronously, so one that throws cannot hide the error.
+- **Options** (`options.ts`, `connection-string.ts`): `host`, `port` (50000),
+  `database`, `user`, `password`, `ssl` (`true` or TLS settings),
+  `securityMechanism`, `connectTimeout`, `keepAlive`, `applicationName`
+  (EXTNAM), `trace`, `signal`. The normalised password is not enumerable and
+  `toString()` hides it. CLI-style strings use the keywords `DATABASE`,
+  `HOSTNAME`, `PORT`, `UID`, `PWD`, `PROTOCOL=TCPIP`, `SECURITY=SSL`,
+  `SSLServerCertificate` (a CA file), `AUTHENTICATION=SERVER|SERVER_ENCRYPT`,
+  `CONNECTTIMEOUT` (seconds) and `APPNAME`; `{...}` quotes a value holding `;`,
+  and an unknown keyword throws.
+- **Authentication** (`auth/`): `auto` (the default) proposes EUSRIDPWD on plain
+  TCP (or TLS with `rejectUnauthorized: false`) and USRIDPWD inside verified
+  TLS, then follows the mechanism list the server sends back when it refuses.
+  Db2's default `AUTHENTICATION=SERVER` refuses EUSRIDPWD, so `auto` on plain
+  TCP then sends the password in clear text, as IBM's own clients do; the
+  trace says so. Use TLS to protect it. An explicitly chosen mechanism is
+  never swapped.
 - **Server profile**: manager levels from `EXCSATRD`, product id (`PRDID`, e.g.
   `SQL11059` for LUW 11.5.9), server class, `TYPDEFNAM` and CCSIDs from `ACCRDBRM`.
   Codecs read these instead of guessing.
@@ -194,6 +237,7 @@ const conn = await connect({
   host: 'localhost', port: 50000, database: 'TESTDB',
   user: 'db2inst1', password: 'secret', ssl: false,
 })
+conn.server.version // '11.5.8'
 
 const { rows, columns } = await conn.query('SELECT * FROM t WHERE id = ?', [1])
 for await (const row of conn.stream('SELECT * FROM big_table')) { /* ... */ }
@@ -241,10 +285,29 @@ QRYDTA...`, then `CNTQRY → QRYDTA` until `ENDQRYRM`, then `CLSQRY` if not alre
 Parameterised: `PRPSQLSTT`, `DSCSQLSTT` for input layout, then `EXCSQLSTT + SQLDTA`
 or `OPNQRY + SQLDTA`.
 
-Security mechanisms: `USRIDPWD` (3) first, then `EUSRIDPWD` (9) / `EUSRIDDTA`
-using Diffie-Hellman key agreement and DES or AES, which is required when the
-server uses `AUTHENTICATION=SERVER_ENCRYPT`. OpenSSL 3 puts DES in the legacy
-provider, so the driver may need its own small DES implementation.
+EXCSAT and ACCSEC go in one request chain, as do SECCHK and ACCRDB, so a
+connect is two round trips (three if the server refuses the first security
+mechanism). What Db2 LUW 11.5 does, from recorded traffic:
+
+- It answers `UNICODEMGR` 1208 with level 0, so DDM strings stay EBCDIC
+  (CCSID 500) on LUW, EXCSATRD included. Asking for `CCSIDMGR` 1208 as well
+  makes it reply with MGRLVLRM on correlation id 0, so the driver does not.
+- With `AUTHENTICATION=SERVER` it accepts USRIDPWD (3) and lists 3 and 5 when
+  refusing EUSRIDPWD; with `SERVER_ENCRYPT` it lists 7, 9 and 10 and offers
+  `ENCALG` (X'1909') 1 (DES) and 2 (AES).
+- A wrong password is SECCHKCD X'0F', an unknown user X'0A', and a missing
+  database RDBNFNRM in reply to ACCSEC.
+- ACCRDBRM carries `TYPDEFNAM QTDSQLX86`, the CCSIDs asked for in `TYPDEFOVR`
+  (plus `CCSIDXML`), and a 2-byte `RDBINTTKN`; an SQLCARD with SQLCODE 0 and
+  connect tokens follows it.
+
+Security mechanisms: `USRIDPWD` (3) sends the password in clear text, so use it
+with TLS. `EUSRIDPWD` (9) agrees a key with Diffie-Hellman over DRDA's fixed
+256-bit group (computed with BigInt, as OpenSSL 3 refuses groups that small)
+and encrypts the user id and password with DES-CBC. OpenSSL 3 only has DES in
+its legacy provider, so the driver runs 3DES-EDE with the key repeated, which
+is single DES. AES (`ENCALG` 2, for servers set to `ALTERNATE_AUTH_ENC
+AES_ONLY`) is not implemented yet.
 
 ## Data types
 

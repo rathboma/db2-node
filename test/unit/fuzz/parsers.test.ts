@@ -4,6 +4,15 @@ import { DdmWriter, readDdmObjects, readParameters } from '../../../src/protocol
 import type { DdmObject } from '../../../src/protocol/ddm'
 import { ReplyCollector, decodeDss, decodeDssFrames, encodeDss } from '../../../src/protocol/dss'
 import { DssFrameSplitter } from '../../../src/transport'
+import { getCodec } from '../../../src/encoding'
+import {
+  parseAccrdbrm,
+  parseAccsecrd,
+  parseExcsatrd,
+  parseReplyMessage,
+  parseSecchkrm,
+} from '../../../src/protocol/commands'
+import { parseSqlcard } from '../../../src/protocol/sql'
 import { loadHexFixture } from '../../helpers/hex-fixtures'
 import { FUZZ_SEED, seededRandom } from '../../helpers/random'
 import type { Random } from '../../helpers/random'
@@ -102,6 +111,35 @@ describe(`fuzz (FUZZ_SEED=${FUZZ_SEED})`, () => {
     for (let i = 0; i < ITERATIONS; i++) {
       const input = mutate(rand, inputs[rand.int(inputs.length)]!)
       onlyProtocolErrors(() => readTree(input), input)
+    }
+  })
+})
+
+describe(`fuzz connect replies (FUZZ_SEED=${FUZZ_SEED})`, () => {
+  const replies = decodeDssFrames(loadHexFixture('session/connect-usridpwd.hex', 'recv')).flatMap(
+    (d) =>
+      readDdmObjects(d.payload).map((o) =>
+        Buffer.from(d.payload.subarray(o.offset, o.offset + o.length)),
+      ),
+  )
+  const ebcdic = getCodec(500)
+  const parsers: Array<(obj: DdmObject) => unknown> = [
+    parseExcsatrd,
+    parseAccsecrd,
+    parseSecchkrm,
+    (o) => parseAccrdbrm(o, ebcdic),
+    (o) => parseReplyMessage(o, ebcdic),
+    (o) => parseSqlcard(o.data, { littleEndian: true, codec: getCodec(1208) }),
+  ]
+
+  it('reply parsers and the SQLCARD parser', () => {
+    const rand = seededRandom(FUZZ_SEED + 3)
+    for (let i = 0; i < ITERATIONS; i++) {
+      const input = mutate(rand, replies[rand.int(replies.length)]!)
+      const parse = parsers[rand.int(parsers.length)]!
+      onlyProtocolErrors(() => {
+        for (const obj of readDdmObjects(input)) parse(obj)
+      }, input)
     }
   })
 })

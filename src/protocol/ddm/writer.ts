@@ -127,10 +127,21 @@ export class DdmWriter {
     return Buffer.from(this.buf.subarray(0, this.pos))
   }
 
+  /**
+   * Zero the writer's internal buffer, for commands that carried credentials.
+   * The writer is empty afterwards.
+   */
+  wipe(): void {
+    this.buf.fill(0)
+    this.pos = 0
+    this.open.length = 0
+  }
+
   private ensure(n: number) {
     if (this.pos + n <= this.buf.length) return
     const next = Buffer.allocUnsafe(Math.max(this.pos + n, this.buf.length * 2))
     this.buf.copy(next, 0, 0, this.pos)
+    this.buf.fill(0)
     this.buf = next
   }
 }
