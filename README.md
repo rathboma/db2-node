@@ -34,7 +34,7 @@ await conn.close()
 ```
 
 The [usage guide](docs/usage.md) covers connecting, queries, types, streaming,
-prepared statements, transactions and errors. `pnpm docs` builds the API reference
+prepared statements, transactions and errors. `pnpm docs:api` builds the API reference
 (TypeDoc) into `docs/api/`.
 
 ## Contents
@@ -740,7 +740,7 @@ pnpm test:smoke    # import dist/ from both ESM and CommonJS
 
 `pnpm format` fixes formatting and auto-fixable lint problems.
 
-`pnpm docs` builds the TypeDoc API reference into `docs/api/` (git-ignored); CI
+`pnpm docs:api` builds the TypeDoc API reference into `docs/api/` (git-ignored); CI
 builds it on every push and fails on warnings, such as a public type that
 references one `src/index.ts` does not export.
 

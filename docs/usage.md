@@ -1,7 +1,7 @@
 # Using db2-node
 
 A guide to the public API, with examples. Every type and method is also in the
-API reference (`pnpm docs` writes it to `docs/api/`).
+API reference (`pnpm docs:api` writes it to `docs/api/`).
 
 - [Connecting](#connecting)
 - [Running SQL](#running-sql)
