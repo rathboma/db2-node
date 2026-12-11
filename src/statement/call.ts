@@ -147,10 +147,9 @@ function readStatus(
     return { sqlca: parseSqlcard(card.data, session.sql.reply.sqlcard), outValues: undefined }
   }
   const { descriptor, data } = parseSqldtard(head[dtard]!)
+  // The server's representation: byte order, float format and CCSIDs.
   const decoder = new RowDecoder(parseRowDescriptor(descriptor), {
-    littleEndian: session.server.littleEndian,
-    ccsids: session.server.ccsids,
-    sqlcaCodec: session.sql.reply.sqlcard.codec,
+    ...session.sql.rows,
     types: options.types,
   })
   const sqlcas = decoder.pushQrydta(data)

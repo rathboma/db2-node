@@ -15,7 +15,12 @@ export interface EncodedParameters {
 }
 
 export interface SqldtaOptions {
-  /** Numbers in the server's byte order (TYPDEFNAM QTDSQLX86 is little-endian). */
+  /**
+   * Byte order of the numbers: the driver's own, as it declared in ACCRDB
+   * TYPDEFNAM (QTDSQLX86, little-endian), not the server's. DRDA has the
+   * receiver convert, so parameters to a big-endian Db2 for z/OS stay
+   * little-endian. Take it from `session.sql.parameters`.
+   */
   littleEndian: boolean
 }
 

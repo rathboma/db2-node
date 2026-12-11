@@ -7,7 +7,7 @@ import { handshake } from './handshake'
 import { replyGroups } from './replies'
 import type { ClientInfo, NormalizedOptions } from './options'
 import type { ServerProfile } from './server-profile'
-import { SectionPool } from './sections'
+import { SectionPool, packagesIn } from './sections'
 import type { IsolationLevel } from './sections'
 import { sqlContext } from './sql-context'
 import type { SqlContext } from './sql-context'
@@ -61,7 +61,7 @@ export class Session {
   private readonly closeListeners = new Set<(error?: Error) => void>()
   private sqlValue: SqlContext | undefined
   /** Package sections for statements and cursors on this connection. */
-  readonly sections = new SectionPool()
+  readonly sections: SectionPool
   /** Unit-of-work tracking, autocommit and the RDBCMTOK policy. */
   readonly transaction = new TransactionState()
   /**
@@ -71,7 +71,11 @@ export class Session {
    */
   readonly registers: SessionRegisters = {}
 
-  private constructor(private readonly transport: Transport) {
+  private constructor(
+    private readonly transport: Transport,
+    packageCollection: string | undefined,
+  ) {
+    this.sections = new SectionPool(packageCollection ? packagesIn(packageCollection) : undefined)
     // A server that drops an idle connection fails the session right away.
     transport.onClosed((reason) => {
       if (this.stateValue === 'ready') this.fail(reason)
@@ -83,7 +87,7 @@ export class Session {
    * transport is destroyed and the error is thrown.
    */
   static async open(transport: Transport, options: NormalizedOptions): Promise<Session> {
-    const session = new Session(transport)
+    const session = new Session(transport, options.packageCollection)
     const timeout =
       options.connectTimeout > 0 ? AbortSignal.timeout(options.connectTimeout) : undefined
     const signals = [options.signal, timeout].filter((s): s is AbortSignal => s !== undefined)

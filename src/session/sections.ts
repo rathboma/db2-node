@@ -49,6 +49,11 @@ export const DEFAULT_PACKAGES: PackageSet = {
   consistencyToken: 'SYSLVL01',
 }
 
+/** The default packages in another collection (CLI `CURRENTPACKAGESET`). */
+export function packagesIn(collection: string): PackageSet {
+  return { ...DEFAULT_PACKAGES, collection }
+}
+
 /**
  * Hands out package sections to statements and takes them back. A section
  * holds a prepared statement or an open cursor on the server, so two live

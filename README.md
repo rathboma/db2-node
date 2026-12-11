@@ -20,6 +20,7 @@ Electron apps such as [Beekeeper Studio](https://github.com/beekeeper-studio/bee
 - [Architecture](#architecture)
 - [Protocol flows](#protocol-flows)
 - [Data types](#data-types)
+- [Other platforms (z/OS and IBM i)](#other-platforms-zos-and-ibm-i)
 - [Development](#development)
 - [Testing](#testing)
 - [Code guidelines and file sizes](#code-guidelines-and-file-sizes)
@@ -41,7 +42,9 @@ Electron apps such as [Beekeeper Studio](https://github.com/beekeeper-studio/bee
 
 **Later**
 
-- Db2 for z/OS and Db2 for IBM i (EBCDIC data, big-endian numerics, different catalogs).
+- Db2 for z/OS and Db2 for IBM i: the codecs handle their data (EBCDIC,
+  big-endian numbers, hexadecimal floats, per-column CCSIDs), but no test
+  server is available yet. See [Other platforms](#other-platforms-zos-and-ibm-i).
 - Additional security mechanisms (Kerberos, plugins), XA, connection failover.
 
 **Non-goals**
@@ -114,9 +117,12 @@ Pure functions over `Buffer`s with no I/O. This is where most of the unit tests 
   `registerCodePointNames()` for trace output.
 - **FD:OCA** (`protocol/fdoca/`): `parseRowDescriptor()` turns a `QRYDSC`
   (NGDA `0x76 D0` triplets, `0x7F` continuations for more than 84 columns, RLO
-  `0x71` E0/F0) into a `RowLayout` of `FieldDescriptor`s; late MDD/SDA
-  descriptors are refused with `Db2ProtocolError`, as are lengths a type cannot
-  have. `decodeCell()` reads one cell and `encodeCell()` writes one. This folder
+  `0x71` E0/F0) into a `RowLayout` of `FieldDescriptor`s. Late environmental
+  descriptors (an MDD `0x78` + SDA `0x70` pair defining a local id) give the
+  fields that name that id their own CCSID (`FieldDescriptor.ccsid`; 65535
+  makes SBCS/mixed text bytes), as Db2 for z/OS sends for a Unicode column in
+  an EBCDIC subsystem. Lengths a type cannot have are refused with
+  `Db2ProtocolError`. `decodeCell()` reads one cell and `encodeCell()` writes one. This folder
   does not import `protocol/sql/`; the dependency goes one way.
 - **SQL structures** (`protocol/sql/`): `SQLCARD` (sqlcode, sqlstate, tokens,
   diagnostics), `SQLDARD` (`parseSqldard()`: column descriptors with names,
@@ -128,8 +134,9 @@ Pure functions over `Buffer`s with no I/O. This is where most of the unit tests 
   `EXTDTA` in column order (checking each size against the row), and returns
   row SQLCAs with the index of their row. After any other error it stays failed,
   because the stream position is lost.
-- **Types** (`types/`): one codec per Db2 type family (integer, float, packed and
-  zoned decimal, decfloat (DPD), datetime, binary) plus `options.ts` (how BIGINT,
+- **Types** (`types/`): one codec per Db2 type family (integer, float, System/370
+  hexadecimal float (`hex-float.ts`), packed and zoned decimal, decfloat (DPD),
+  datetime, binary) plus `options.ts` (how BIGINT,
   DECIMAL and dates map to JS) and `parameter.ts` (`typed()`). Numerics take a
   `littleEndian` flag, because the server's `TYPDEFNAM` (`QTDSQLX86` little-endian
   vs `QTDSQL370` big-endian) decides how integers and floats are sent; decimals,
@@ -144,7 +151,11 @@ Pure functions over `Buffer`s with no I/O. This is where most of the unit tests 
     (`FOR BIT DATA`) and has no codec. Look codecs up per column, when data is read,
     so an unknown CCSID only fails the columns that use it.
   - Unicode: 1208 (UTF-8), 1200/13488 (UTF-16/UCS-2 big-endian), 1202 (UTF-16LE).
-    Single-byte: 37, 500, 1047 (EBCDIC), 819, 850, 912, 915, 923, 1250, 1251, 1252.
+    Single-byte: 37, 500, 1047 (EBCDIC), the national EBCDIC pages Db2 for
+    z/OS and IBM i use (273, 277, 278, 280, 284, 285, 297, 871, 1025, 1026 and
+    the euro pages 1140-1149), 819, 850, 912, 915, 923, 1250, 1251, 1252.
+    Double-byte and mixed EBCDIC (930, 939, 933, 935, 937, 1390, 1399: shift
+    codes SO/SI) have no codec yet, so such columns fail when read.
     Unknown characters encode to the code page's substitution byte; decoding never
     throws (invalid input, including lone surrogates, is U+FFFD).
   - East Asian CCSIDs of non-Unicode databases (single-byte, double-byte and mixed,
@@ -212,14 +223,15 @@ A `Session` is one authenticated DRDA conversation on one socket.
   `database`, `user`, `password`, `ssl` (`true` or TLS settings),
   `securityMechanism`, `connectTimeout`, `keepAlive`, `applicationName`
   (EXTNAM), `trace`, `signal`, plus `autocommit`, `isolation`,
-  `currentSchema`, `currentPath` and `clientInfo` (`user`, `workstation`,
-  `application`). The normalised password is not enumerable and
+  `currentSchema`, `currentPath`, `clientInfo` (`user`, `workstation`,
+  `application`) and `packageCollection`. The normalised password is not enumerable and
   `toString()` hides it. CLI-style strings use the keywords `DATABASE`,
   `HOSTNAME`, `PORT`, `UID`, `PWD`, `PROTOCOL=TCPIP`, `SECURITY=SSL`,
   `SSLServerCertificate` (a CA file), `AUTHENTICATION=SERVER|SERVER_ENCRYPT`,
   `CONNECTTIMEOUT` (seconds), `APPNAME`, `AUTOCOMMIT` (0/1), `TXNISOLATION`
   (1 UR, 2 CS, 4 RS, 8 RR), `CURRENTSCHEMA`, `CURRENTFUNCTIONPATH` (schema
   names read as SQL does: upper case unless in double quotes),
+  `CURRENTPACKAGESET` (package collection, read the same way),
   `CLIENTUSERID`, `CLIENTWRKSTNNAME` and `CLIENTAPPLNAME` (client info:
   `CLIENTAPPLNAME` sets CLIENT_APPLNAME, while `APPNAME` sets EXTNAM); a
   quoted path name cannot hold a comma. `{...}` quotes a value holding `;`,
@@ -232,11 +244,17 @@ A `Session` is one authenticated DRDA conversation on one socket.
   trace says so. Use TLS to protect it. An explicitly chosen mechanism is
   never swapped.
 - **Server profile**: manager levels from `EXCSATRD`, product id (`PRDID`, e.g.
-  `SQL11059` for LUW 11.5.9), server class, `TYPDEFNAM` and CCSIDs from `ACCRDBRM`.
-  Codecs read these instead of guessing.
+  `SQL11059` for LUW 11.5.9; `product` is `LUW`, `ZOS` (`DSN`) or `IBMI`
+  (`QSQ`)), server class, `TYPDEFNAM` and CCSIDs from `ACCRDBRM`, and from
+  them `littleEndian` and `hexFloat` (`QTDSQL370`). Codecs read these
+  instead of guessing. They describe only what the server sends: DRDA has the
+  receiver convert, so the driver's own data follows `REQUESTER_DATA`
+  (`requester.ts`: `QTDSQLX86`, UTF-8/UTF-16), the representation it
+  declares in `ACCRDB`, on every platform.
 - **Packages and sections** (`sections.ts`): dynamic SQL on Db2 runs in
   sections of a bound package. Like the CLI driver, the session uses the
-  default dynamic packages in collection `NULLID` (`SYSSH200`-`SYSSH202`:
+  default dynamic packages in collection `NULLID` (or `packageCollection`,
+  CLI keyword `CURRENTPACKAGESET`; `packagesIn(collection)`) (`SYSSH200`-`SYSSH202`:
   small, cursors held over commit, cursor stability, consistency token
   `SYSLVL01`, 65 sections each). `session.sections` is a `SectionPool` that
   hands a section to each prepared statement or open cursor and reuses the
@@ -256,8 +274,11 @@ A `Session` is one authenticated DRDA conversation on one socket.
   fixed `PKGNAMCSN` form.
 - **SQL context** (`sql-context.ts`): `session.sql` holds what SQL commands
   need: the database name, the DDM codec (for `PKGNAMCSN`), the codec for
-  statement text (the mixed-byte CCSID, UTF-8) and how to read SQLCARDs
-  (byte order and single-byte CCSID). `replyGroups(collector)` splits a
+  statement text (UTF-8, the driver's own mixed CCSID, whatever the
+  server's), `parameters` for `encodeSqldta()` (the driver's byte order,
+  little-endian), `rows` for `RowDecoder` (the server's byte order, float
+  format and CCSIDs) and how to read SQLCARDs (the server's byte order and
+  single-byte CCSID). `replyGroups(collector)` splits a
   reply chain into one list of DDM objects per command.
 - **Transaction state** (`transaction-state.ts`): `session.transaction`
   holds `autocommit` (on by default: each statement sends `RDBCMM` in the
@@ -519,6 +540,91 @@ LOBs are buffered whole today: a value must fit in one DSS chain (256 MiB, see
 Every type has nullable and non-null variants and round-trip tests against a real
 server (`types-seed.test.ts`, `types-roundtrip.test.ts`).
 
+DATE and TIME are read in any Db2 format, in case a z/OS or IBM i server sends
+its installation default instead of ISO (not yet seen on a live server): USA (`mm/dd/yyyy`, `hh:mm AM`), EUR
+(`dd.mm.yyyy`, `hh.mm.ss`) and JIS come back as `yyyy-mm-dd` and `hh:mm:ss`.
+
+## Other platforms (z/OS and IBM i)
+
+Db2 for z/OS and Db2 for IBM i speak the same DRDA protocol, so the driver
+connects to them the same way (`port` is usually 446 on both). What differs,
+and the code path for each:
+
+| | Db2 LUW (x86) | Db2 for z/OS | Db2 for IBM i |
+| --- | --- | --- | --- |
+| `PRDID` / `server.product` | `SQL` / `LUW` | `DSN` / `ZOS` | `QSQ` / `IBMI` |
+| `TYPDEFNAM` | `QTDSQLX86` | `QTDSQL370` | `QTDSQL400` |
+| Integers | little-endian | big-endian | big-endian |
+| REAL, DOUBLE | IEEE 754 | System/370 hexadecimal (`hexFloat`) | IEEE 754 |
+| Character data | Unicode (1208/1200) | EBCDIC subsystem CCSIDs, or per column with MDD/SDA | job CCSID (often 37), 65535 for untagged columns |
+| NUMERIC | packed | packed | zoned decimal possible |
+| DATE/TIME format | ISO | install default (`DSNHDECP`) | job/connection default |
+| Dynamic SQL packages | `NULLID.SYSSHxyy`, bound at install | must be bound from a client (`db2 bind @ddcsmvs.lst` or JCC `DB2Binder`), often into a site collection | must be bound the same way (`@ddcs400.lst`), into library `NULLID` |
+| Database name | the database (8 chars) | location name (up to 16) | relational database name (up to 18, `WRKRDBDIRE`) |
+| Catalog | `SYSCAT` | `SYSIBM` | `QSYS2` |
+
+- **Byte order and floats** come from `ACCRDBRM` (`server.littleEndian`,
+  `server.hexFloat`) and only affect data the server sends: rows and
+  SQLCAs. HFP is decoded in `types/hex-float.ts`; the driver itself always
+  sends `QTDSQLX86` data (little-endian, IEEE) and the server converts.
+  `QTDSQL370` meaning hexadecimal floats is taken from DRDA's System/370
+  environment and has not been checked against a live z/OS server.
+- **SQLCA text** uses the server's single-byte CCSID; one without a codec
+  falls back to EBCDIC 37 on a big-endian server and UTF-8 otherwise
+  (`session/sqlca-codec.ts`), so SQLSTATEs stay readable and statements still
+  run. The SQLCA of a failed connect comes before the server names its
+  CCSIDs, so it is read as UTF-8 for LUW (`QDB2/...` server classes) and
+  EBCDIC 37 otherwise.
+- **Character data**: the server's CCSIDs from `ACCRDBRM` decode most
+  columns; an MDD/SDA pair in `QRYDSC` overrides one column's CCSID. The
+  driver sends its own text in UTF-8 everywhere. Single-byte EBCDIC is
+  covered (see Encoding); double-byte and mixed EBCDIC (Japanese, Chinese,
+  Korean host CCSIDs) is not yet, and fails only the columns that use it.
+  Statement text goes in the mixed part of `SQLSTT` as UTF-8, as `ACCRDB`
+  declares, on non-Unicode LUW databases too.
+- **Packages**: Db2 for z/OS and IBM i do not ship the CLI packages, so
+  someone with BIND authority binds them once from a Db2 client. Sites that
+  bind into their own collection set `packageCollection` (or
+  `CURRENTPACKAGESET=...`); the package names, the `SYSLVL01` token and 65
+  sections per package are the same. Without the packages, the first
+  statement fails with SQLCODE -805 (package not found).
+- **IBM i commitment control**: tables in a library that is not journaled
+  refuse changes under any isolation level but *NONE (SQL7008). Schemas made
+  with `CREATE SCHEMA` are journaled.
+- **Not handled yet**: client info (`SET CLIENT ...` is LUW syntax; z/OS and
+  IBM i use `SYSPROC.WLM_SET_CLIENT_INFO`), IBM i's `*NONE`/NC isolation,
+  catalog queries (Beekeeper's job), and SQLCODE message text on z/OS.
+
+### Testing against z/OS or IBM i
+
+There is no Docker image for either, so they are tested with a reduced suite
+(`test/remote/`) against a server you name: connect, DDL, inserts with
+literals and with parameters, a query over the common types, and an error.
+
+```sh
+DB2_REMOTE='HOSTNAME=pub400.com;PORT=446;DATABASE=PUB400;UID=me;PWD=...' \
+DB2_REMOTE_SCHEMA=MYLIB pnpm test:remote
+```
+
+`DB2_REMOTE` is a CLI-style connection string (add `CURRENTPACKAGESET=...`
+when the packages are not in `NULLID`), and `DB2_REMOTE_SCHEMA` the schema or
+library to work in. The suite logs the server's product, `TYPDEFNAM` and
+CCSIDs. Unit tests cover the same data with hand-built z/OS-style replies
+(`test/fixtures/zos/`).
+
+Where to get a server (none is set up for this project yet):
+
+- **IBM i**: [PUB400.COM](https://pub400.com) gives free IBM i accounts with a
+  personal library. It limits connections per IP address and is a shared
+  playground, so it suits manual runs, not CI. Whether its DRDA port (446)
+  is reachable from outside, and whether the CLI packages are bound there,
+  needs checking with an account. IBM Power Virtual Server offers IBM i by
+  the hour.
+- **z/OS**: no free system offers DRDA access. [IBM Wazi as a
+  Service](https://www.ibm.com/cloud/wazi-as-a-service) runs z/OS with Db2 for
+  z/OS as an IBM Cloud virtual server (paid, by the hour), and IBM Z
+  Development and Test Environment is the licensed on-premises option.
+
 ## Development
 
 Requires Node 22+ and pnpm (version pinned in `package.json`).
@@ -609,6 +715,10 @@ server in Docker using [Testcontainers](https://node.testcontainers.org/):
 - Until the driver can run SQL, the harness seeds and creates schemas with IBM's
   `db2` command line processor inside the container (`runClp()`), and checks
   that the server answers with a hand-built `EXCSAT` probe.
+
+**Remote suite**: `pnpm test:remote` runs a reduced suite against a server
+named in `DB2_REMOTE`, for platforms without a Docker image; see [Testing
+against z/OS or IBM i](#testing-against-zos-or-ibm-i).
 
 **Recorded fixtures**: `pnpm fixtures:record` runs the scenarios in
 `test/integration/recorder/scenarios.ts` through a recording TCP proxy and writes
