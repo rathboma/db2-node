@@ -1,4 +1,5 @@
 import { TextDecoder } from 'node:util'
+import { textStream } from './unicode'
 import { UnsupportedCcsidError } from '../errors/encoding-error'
 import type { Codec } from './codec'
 import { clampRange } from './codec'
@@ -68,6 +69,7 @@ export function createMultiByteCodec(ccsid: number): Codec | undefined {
     encode: () => {
       throw new UnsupportedCcsidError(ccsid, 'encode', `${name} is decode-only; send UTF-8`)
     },
+    streamDecoder: () => textStream(new TextDecoder(label)),
   }
 }
 

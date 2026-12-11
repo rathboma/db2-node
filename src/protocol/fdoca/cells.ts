@@ -130,7 +130,7 @@ export function decodeCell(c: Cursor, f: FieldDescriptor, ctx: CellContext): unk
       return f.charset === 'binary' ? bytes(c, n) : text(c, f, ctx, n)
     }
     case 'lob':
-      return lobPlaceholder(c, f)
+      return lobPlaceholder(c, f, ctx)
   }
 }
 
@@ -148,25 +148,61 @@ function bytes(c: Cursor, n: number): Buffer {
   return Buffer.from(c.data.subarray(at, at + n))
 }
 
+/** LOB status X'01' (DYNDTAFMT): the value follows inside the row. */
+const LOB_INLINE = 0x01
+/** LOB status X'03' (DYNDTAFMT): the server keeps the value; the row has a progressive reference. */
+const LOB_REFERENCE = 0x03
+
+/**
+ * A LOB value left on the server: GETNXTCHK reads it by `reference` while
+ * the cursor that returned it is open.
+ */
+export class LobReference {
+  constructor(
+    readonly field: FieldDescriptor,
+    /** Length from the row: bytes, or characters for DBCLOB. */
+    readonly length: number,
+    /** The 8-byte progressive reference. */
+    readonly reference: Buffer,
+  ) {}
+}
+
 /**
  * The row holds a placeholder for a LOB (or XML) value: X'8000' plus its
- * size in the descriptor, a status byte (X'02': the value follows in
- * EXTDTA) and an 8-byte big-endian length, all ones when not known. A
- * non-empty value arrives as the next EXTDTA object after the row.
+ * size in the descriptor, a status byte and an 8-byte big-endian length,
+ * all ones when not known. Status X'02': a non-empty value arrives as the
+ * next EXTDTA object after the row. With DYNDTAFMT, X'01': the value
+ * follows here; X'03': an 8-byte progressive reference follows.
  */
-function lobPlaceholder(c: Cursor, f: FieldDescriptor): PendingLob | Buffer | string {
+function lobPlaceholder(
+  c: Cursor,
+  f: FieldDescriptor,
+  ctx: CellContext,
+): PendingLob | LobReference | Buffer | string {
   const size = f.length & 0x7fff
   if (!(f.length & 0x8000) || size < 1 || size > 9) {
     throw new Db2ProtocolError(`unsupported LOB descriptor length X'${f.length.toString(16)}'`)
   }
   const at = c.take(size)
-  if (size === 9 && c.data[at] !== EXTDTA_FOLLOWS) {
-    throw new Db2ProtocolError(`unsupported LOB status X'${c.data[at]!.toString(16)}'`)
+  const status = size === 9 ? c.data[at]! : EXTDTA_FOLLOWS
+  if (status !== EXTDTA_FOLLOWS && status !== LOB_INLINE && status !== LOB_REFERENCE) {
+    throw new Db2ProtocolError(`unsupported LOB status X'${status.toString(16)}'`)
   }
   let length = 0n
   for (let i = Math.max(0, size - 8); i < size; i++)
     length = (length << 8n) | BigInt(c.data[at + i]!)
   const unknown = length === (1n << BigInt(Math.min(size, 8) * 8)) - 1n
+  if (status !== EXTDTA_FOLLOWS && (unknown || length > BigInt(Number.MAX_SAFE_INTEGER))) {
+    throw new Db2ProtocolError(`LOB status X'0${status}' needs a known length`)
+  }
+  if (status === LOB_INLINE) {
+    const n = Number(length) * unitBytes(f)
+    return f.charset === 'binary' ? bytes(c, n) : text(c, f, ctx, n)
+  }
+  if (status === LOB_REFERENCE) {
+    const ref = c.take(8)
+    return new LobReference(f, Number(length), Buffer.from(c.data.subarray(ref, ref + 8)))
+  }
   if (length === 0n) return f.charset === 'binary' ? Buffer.alloc(0) : ''
   return { field: f, length: unknown ? -1 : Number(length) }
 }

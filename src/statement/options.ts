@@ -1,6 +1,9 @@
 import { checkTypeOptions } from '../types'
 import type { TypeOptions } from '../types'
 import type { RequestOptions } from '../session'
+import type { LobFormat } from '../protocol/commands'
+import { lobFormat } from './lobs'
+import type { LobMode } from './lobs'
 
 /** How rows come back: objects keyed by column name (default) or arrays in column order. */
 export type RowMode = 'object' | 'array'
@@ -13,6 +16,13 @@ export interface QueryOptions extends RequestOptions {
   blockSize?: number
   /** Extra blocks the server may send per fetch (MAXBLKEXT), -1 for no limit. Default 0. */
   prefetchBlocks?: number
+  /**
+   * LOB and XML values: `'buffer'` (default) reads each value whole, as a
+   * `Buffer` or `string`; `'stream'` gives a `LobStream` per value, read
+   * from the server as it is consumed. Streams are for `cursor()`,
+   * `stream()` and `PreparedStatement.open()` only.
+   */
+  lobs?: LobMode
 }
 
 /** Query options that give object rows (the default). */
@@ -39,4 +49,19 @@ export function checkQueryOptions(options: QueryOptions): void {
   if (rowMode !== undefined && rowMode !== 'object' && rowMode !== 'array')
     throw new RangeError("rowMode must be 'object' or 'array'")
   checkTypeOptions(options.types)
+  const { lobs } = options
+  if (lobs !== undefined && lobs !== 'buffer' && lobs !== 'stream')
+    throw new RangeError("lobs must be 'buffer' or 'stream'")
+}
+
+/** Refuse LOB streams where every row is read before the caller sees one. */
+export function refuseLobStreams(options: QueryOptions, method: string): void {
+  if (options.lobs === 'stream') {
+    throw new RangeError(`lobs: 'stream' needs cursor() or stream(), not ${method}()`)
+  }
+}
+
+/** OPNQRY's DYNDTAFMT settings, for servers at SQLAM 7 (DRDA V3) or later. */
+export function openLobFormat(sqlam: number, options: QueryOptions): LobFormat | undefined {
+  return sqlam >= 7 ? lobFormat(options.lobs ?? 'buffer') : undefined
 }

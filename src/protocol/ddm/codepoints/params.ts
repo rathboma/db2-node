@@ -196,6 +196,12 @@ export const Params = {
   DYNDTAFMT: 0x214b,
   /** Free previously returned references. */
   FREPRVREF: 0x214c,
+  /** GETNXTCHK option; IBM's JDBC driver sends X'03'. */
+  GETNXTOPT: 0x214d,
+  /** Most bytes GETNXTCHK may return. */
+  GETNXTLEN: 0x214e,
+  /** Progressive reference a GETNXTCHK reads. */
+  GETNXTREF: 0x214f,
   /** Query attribute for updatability. */
   QRYATTUPD: 0x2150,
   /** Query scroll orientation. */
@@ -220,6 +226,10 @@ export const Params = {
   QRYOPTVAL: 0x215f,
   /** SQL diagnostics level. */
   DIAGLVL: 0x2160,
+  /** GETNXTCHK: first request for this reference. */
+  GETNXTFST: 0x2162,
+  /** ENDDTARM: the value has no more data. */
+  ENDDTA: 0x2164,
   /** Force fixed row query protocol. */
   FRCFIXROW: 0x2410,
   /** Limited block protocol. */

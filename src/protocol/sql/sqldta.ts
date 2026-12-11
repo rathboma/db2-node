@@ -8,10 +8,19 @@ import type { ColumnDescriptor } from './sqldard'
 export interface EncodedParameters {
   /** The SQLDTA object (FDODSC + FDODTA), for an OBJDSS after EXCSQLSTT or OPNQRY. */
   sqldta: Buffer
-  /** EXTDTA objects with LOB values, each for its own OBJDSS after the SQLDTA, in order. */
-  extdta: Buffer[]
+  /**
+   * EXTDTA objects with LOB values, each for its own OBJDSS after the
+   * SQLDTA, in order. A streamed value is the EXTDTA's opening bytes (length
+   * X'8004': it runs to the end of its DSS) and the stream of its data.
+   */
+  extdta: Array<Buffer | StreamedExtdta>
   /** The fields the values were sent as. */
   fields: FieldDescriptor[]
+}
+
+export interface StreamedExtdta {
+  prefix: Buffer
+  stream: AsyncIterable<Uint8Array>
 }
 
 export interface SqldtaOptions {
@@ -54,7 +63,7 @@ export function encodeSqldta(
     }
   })
   const cells: Buffer[] = [Buffer.of(0)] // SQLDTAGRP null indicator: present
-  const extdta: Buffer[] = []
+  const extdta: Array<Buffer | StreamedExtdta> = []
   values.forEach((raw, i) => {
     const value = raw instanceof TypedParameter ? raw.value : raw
     if (value === null || value === undefined) {
@@ -69,6 +78,8 @@ export function encodeSqldta(
     }
     cells.push(Buffer.of(0), encoded.cell)
     if (encoded.lobData) extdta.push(extdtaObject(encoded.lobData))
+    if (encoded.lobStream)
+      extdta.push({ prefix: Buffer.from(STREAMED_EXTDTA), stream: encoded.lobStream })
   })
   const sqldta = new DdmWriter()
     .begin(CP.SQLDTA)
@@ -94,6 +105,9 @@ export function descriptor(fields: readonly FieldDescriptor[]): Buffer {
   parts.push(...RLO_SQLDTA)
   return Buffer.from(parts)
 }
+
+/** EXTDTA of unknown length (LL X'8004'), then the null indicator: the data follows to the DSS end. */
+const STREAMED_EXTDTA = Buffer.of(0x80, 0x04, CP.EXTDTA >> 8, CP.EXTDTA & 0xff, 0x00)
 
 /** EXTDTA for a (nullable) LOB parameter: a null indicator, then the value. */
 function extdtaObject(data: Buffer): Buffer {

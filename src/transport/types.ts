@@ -11,6 +11,14 @@ export interface Transport extends AsyncIterable<Buffer> {
    */
   write(frames: Uint8Array): Promise<void>
   /**
+   * Send one DSS as its segments are produced (a LOB parameter read from a
+   * stream): each piece is written once the previous one is handed to the
+   * socket. The pieces must add up to whole DSS frames; the trace notes the
+   * DSS instead of dumping it. If the source fails part way, the stream
+   * position is lost: destroy the transport.
+   */
+  writeStream(segments: AsyncIterable<Uint8Array>): Promise<void>
+  /**
    * The next whole DSS frame from the server, continuation segments included.
    * Frames already received are returned before a close or error is reported.
    * Rejects with Db2ConnectionError when the connection closes or fails, and

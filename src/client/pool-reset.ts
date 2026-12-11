@@ -52,7 +52,7 @@ export async function resetSession(
       await session.whenIdle()
       if (!isOpen(session) || transactionRunning()) return false
       // Statements and cursors the caller left open would keep their sections.
-      for (const resource of [...session.openStatements]) await resource.close()
+      for (const resource of [...session.openStatements]) await resource.close({ force: true })
       if (session.sections.inUse > 0) return false
       if (!session.autocommit || session.transaction.uncommittedUpdates) await rollback(session)
       session.autocommit = baseline.autocommit

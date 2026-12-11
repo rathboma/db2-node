@@ -121,7 +121,10 @@ Shared (layer 0, used by every layer, imports none of them):
   `maxFrameBytes` (default 256 MiB). Reading pauses the socket while more than
   `highWaterMark` bytes (default 4 MiB) of frames wait unread.
 - Every frame sent and received goes to the tracer whole; `write()` refuses bytes
-  that are not whole frames, so trace masking always sees DSS boundaries.
+  that are not whole frames, so trace masking always sees DSS boundaries. The
+  one exception is `writeStream(segments)`, which sends one DSS a segment at a
+  time as a LOB parameter stream is read (its length is not known up front);
+  the trace notes that DSS instead of dumping it.
 
 ### 2. Codecs (`src/protocol/`, `src/types/`, `src/encoding/`)
 
@@ -133,7 +136,11 @@ Pure functions over `Buffer`s with no I/O. This is where most of the unit tests 
   objects larger than 32 KB (`encodeDss`, `decodeDss`). `buildRequestChain()` numbers
   the DSSs of one round trip and sets their chaining flags; `ReplyCollector` /
   `collectReplies()` read the reply chain and group reply DSSs by correlation id.
-  The session decides when to send a chain; these only encode and route.
+  The session decides when to send a chain; these only encode and route. A
+  chain entry with a `stream` becomes a `StreamedDss` in `parts`, which
+  `encodeStreamedDss()` encodes a segment at a time as the stream is read
+  (each segment is only written once the next byte is known, so the last one
+  can clear the continuation bit).
 - **DDM** (`protocol/ddm/`): `LL CP` encoded objects and parameters, extended-length
   objects, a typed reader/writer (`DdmReader`, `DdmWriter`, `parameterMap`,
   `readU16`, ...), and the code point registry (`codepoints/`, split by area:
@@ -199,7 +206,7 @@ Pure functions over `Buffer`s with no I/O. This is where most of the unit tests 
 One file per DDM command and its reply, each exporting a `build*` and a `parse*`
 function: `excsat.ts`, `accsec.ts`, `secchk.ts`, `accrdb.ts`, `excsqlimm.ts`,
 `prpsqlstt.ts`, `dscsqlstt.ts`, `opnqry.ts`, `cntqry.ts`, `clsqry.ts`, `excsqlstt.ts`,
-`excsqlset.ts`, `rdbcmm.ts`, `rdbrllbck.ts`, `intrdbrqs.ts`. Reply messages
+`excsqlset.ts`, `rdbcmm.ts`, `rdbrllbck.ts`, `intrdbrqs.ts`, `getnxtchk.ts`. Reply messages
 (`*RM` codes such as `SQLERRRM`, `RDBNACRM`, `PRCCNVRM`) are parsed into typed
 objects and turned into `Db2Error`s in one place
 (`protocol/commands/reply-errors.ts`), using the error classes from `src/errors/`.
@@ -438,8 +445,29 @@ A `Session` is one authenticated DRDA conversation on one socket.
   same text the CLP prints, at one more round trip per error. Db2 LUW only;
   errors thrown by a `PreparedStatement` or `Cursor` directly keep the built
   message.
-- LOBs: small LOBs inline, large ones via `EXTDTA` / progressive streaming, exposed
-  as `Buffer`/`string` or streams depending on options.
+- LOBs (`lobs.ts`, `lob-stream.ts`): `OPNQRY` asks for the dynamic data
+  format (`DYNDTAFMT`, from SQLAM 7) with IBM JDBC's thresholds: a LOB or XML
+  value up to 12 KiB comes inside the row, one up to 1 MiB as `EXTDTA` after
+  it, and a larger one stays on the server as an 8-byte progressive reference
+  that `GETNXTCHK` reads a chunk at a time. Db2 then packs LOB rows into query
+  blocks instead of sending one row per fetch. `BlockLobs` turns the LOB cells
+  of each block into whole values (`lobs: 'buffer'`, the default: 8 MiB
+  chunks, before the rows are returned) or `LobStream`s (`lobs: 'stream'`:
+  every LOB past 12 KiB by reference, 1 MiB chunks, read as the stream is
+  read). Db2 drops a block's references with the next `CNTQRY` (and a stale
+  reference ends the query with -423), so before fetching or closing, the
+  cursor expires the streams no one has started reading and waits for the
+  ones being read; `close({ force: true })` (the pool's reset) destroys them.
+  A reference is never read past its length (Db2 answers that with -901).
+  LOB parameters can be streams (`isLobSource()`: a `Readable` or any async
+  iterable of bytes or strings): the placeholder has an unknown length and
+  the `EXTDTA` is a DDM object of length X'8004', sent with `writeStream()`.
+  The session reads each source's first chunk before writing anything
+  (`session/streamed-send.ts`), so a source that fails at once only fails
+  the statement; one that fails part way, or a cancel while it is sent,
+  leaves the request half sent, so the session fails. A `LobStream` of the
+  same session is refused as a parameter: its GETNXTCHK would queue behind
+  the request waiting for it.
 
 ### 6. Public API (`src/client/`, `src/index.ts`)
 
@@ -622,6 +650,10 @@ result set name the section from `PKGSNLST`.
 
 Batch: `(EXCSQLSTT + SQLDTA) × n (+ RDBCMM)` in one chain, one SQLCARD per row.
 
+LOB by reference: `GETNXTCHK → EXTDTA, ENDDTARM`, once per chunk, between the
+`OPNQRY`/`CNTQRY` that returned the row and the next `CNTQRY`. LOB parameter
+from a stream: `EXCSQLSTT + SQLDTA + EXTDTA (X'8004', streamed)`.
+
 EXCSAT and ACCSEC go in one request chain, as do SECCHK and ACCRDB, so a
 connect is two round trips (three if the server refuses the first security
 mechanism). What Db2 LUW 11.5 does, from recorded traffic:
@@ -686,13 +718,13 @@ mechanism that Db2 does not offer.
 | DATE | `yyyy-mm-dd` | `string` (`dates: 'date'` gives a local `Date`) |
 | TIME | `hh.mm.ss` on the wire | `string` `'hh:mm:ss'` (or `Date`) |
 | TIMESTAMP(0-12) | `yyyy-mm-dd-hh.mm.ss.ffffff` | `string` `'yyyy-mm-dd hh:mm:ss.ffffff'` (or `Date`, ms precision) |
-| BLOB, CLOB, DBCLOB, XML | `EXTDTA` after the row | `Buffer` / `string`, read whole |
+| BLOB, CLOB, DBCLOB, XML | in the row, `EXTDTA`, or by reference (`GETNXTCHK`) | `Buffer` / `string`, read whole; `LobStream` with `lobs: 'stream'` |
 | BOOLEAN | SMALLINT at SQLAM 10 | `number` `0`/`1` |
 
 `TypeOptions` (`bigint`, `decimal`, `dates`) picks the alternatives. Parameters
 are typed from the statement's input descriptor when the server sends one;
 otherwise from the value (`number` as INTEGER/DOUBLE, `bigint` as BIGINT,
-`string` as VARCHAR or CLOB past 32 KB, `Buffer` as VARBINARY or BLOB, `Date`
+`string` as VARCHAR or CLOB past 32 KB, `Buffer` as VARBINARY or BLOB, a stream as BLOB, `Date`
 as TIMESTAMP, `boolean` as 0/1). `typed('DECIMAL', '1.50', { precision: 9,
 scale: 2 })` forces a type. DECIMAL parameters truncate extra fraction digits
 like Db2's CAST does; out-of-range values throw `RangeError`.
@@ -706,6 +738,21 @@ Facts from Db2 11.5 (SQLAM 10) that the codecs rely on:
   `EXTDTA` per non-empty value, with its own null indicator when nullable. Any
   LOB column makes the server send one row per `CNTQRY` (`FIXROWPRC`). Parameter
   LOBs must use the same form, with a `0x00` indicator in each `EXTDTA`.
+- With `DYNDTAFMT` the status byte says where the value is: `0x01` inside the
+  row (the 8-byte length, then the bytes), `0x02` in `EXTDTA`, `0x03` on the
+  server (the length, then an 8-byte progressive reference). Rows are then
+  packed in blocks (`LMTBLKPRC`), and a block with references never ends the
+  query: `ENDQRYRM` comes on the next `CNTQRY`, with no rows.
+- `GETNXTCHK` (X'2015', as IBM JDBC sends it): `PKGNAMCSN`, `QRYINSID`,
+  X'214D' = 3, the reference (X'214F'), the most bytes to return (X'214E'),
+  and X'2162' = TRUE to start at the value's first byte. The reply is an
+  `EXTDTA` of length X'8004' (a null indicator for a nullable column, then
+  the chunk) and `ENDDTARM` (X'2214'), with X'2164' = TRUE after the last
+  chunk. A reference stays valid across commits (cursors are held) until the
+  next `CNTQRY` or `CLSQRY`.
+- A LOB parameter of unknown length (placeholder length all ones, `EXTDTA`
+  of length X'8004' continued over as many DSS segments as it needs) is
+  accepted, as IBM JDBC sends one.
 - Queries end with `ENDQRYRM`; Db2 does not send an SQLCA-100 row to this driver
   (it does to IBM's CLP).
 - `SQLDARD` at `TYPSQLDA` 4/5 (extended): SQLDHGRP has three extra VCs after the
@@ -717,8 +764,12 @@ Facts from Db2 11.5 (SQLAM 10) that the codecs rely on:
   parameter markers, answer `SQLCARD` instead of `SQLDARD`.
 - Db2 rejects subnormal REAL/DOUBLE values (SQL0302) and stores `-0` as `0`.
 
-LOBs are buffered whole today: a value must fit in one DSS chain (256 MiB, see
-`maxFrameBytes`). Streaming and LOB locators are later work.
+Values past 1 MiB are read in chunks, so `maxFrameBytes` no longer limits a
+LOB read whole (a 300 MB BLOB reads either way); a JS string holds at most
+about 512 MiB, so read larger character LOBs as streams. LOB locators (SQL
+`FREE LOCATOR`, `SUBSTR` on a locator) are not used: progressive references
+cover reading, and streams cover writing. A `CALL`'s LOB OUT values and result
+sets still come as `EXTDTA`, read whole.
 
 Every type has nullable and non-null variants and round-trip tests against a real
 server (`types-seed.test.ts`, `types-roundtrip.test.ts`).

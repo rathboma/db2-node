@@ -1,6 +1,7 @@
 import { Db2CancelledError, Db2ConnectionError, Db2Error } from '../errors'
 import { buildRequestChain, DssType } from '../protocol/dss'
 import type { ChainEntry, ReplyCollector } from '../protocol/dss'
+import { primeStreams, writeParts, zero } from './streamed-send'
 import type { DdmObject } from '../protocol/ddm'
 import type { Transport } from '../transport'
 import type { TypeOptions } from '../types'
@@ -44,7 +45,8 @@ export interface CloseOptions {
 
 /** Something that holds a package section on the server until closed. */
 export interface SessionResource {
-  close(): Promise<void>
+  /** `force`: do not wait for readers (such as LOB streams) to finish. */
+  close(options?: { force?: boolean }): Promise<void>
 }
 
 /** Special registers set through the driver. */
@@ -317,9 +319,10 @@ export class Session {
     // Checked before anything is written, so a bad chain leaves the session usable.
     const chain = buildRequestChain(entries, this.nextId)
     if (chain.expectedReplies.length === 0) {
-      chain.bytes.fill(0)
+      zero(chain.parts)
       throw new RangeError('a request chain needs at least one command that expects a reply')
     }
+    const parts = await primeStreams(chain.parts)
     const last = chain.correlationIds.at(-1)!
     this.nextId = last >= MAX_CORRELATION_ID ? 1 : last + 1
     // cancel() works from here on, also while a long request is still being written.
@@ -327,10 +330,10 @@ export class Session {
     this.inFlight = local
     try {
       try {
-        await this.transport.write(chain.bytes)
+        await writeParts(this.transport, parts, local.signal, signal)
       } finally {
         // Requests can hold credentials (SECCHK): don't leave them in memory.
-        chain.bytes.fill(0)
+        zero(parts)
       }
       const cancel = signal ? AbortSignal.any([signal, local.signal]) : local.signal
       const collector = await this.collect(chain.expectedReplies, cancel)

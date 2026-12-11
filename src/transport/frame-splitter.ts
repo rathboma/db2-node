@@ -21,8 +21,8 @@ export interface FrameSplitterOptions {
  *
  * Every frame is buffered whole, so a DSS (with all its continuation
  * segments) must fit in `maxFrameBytes`, and costs about three times its
- * size while it is cut and decoded. Large LOBs that arrive as one continued
- * DSS will need a streaming read path before LOB support lands.
+ * size while it is cut and decoded. Large LOBs do not arrive as one DSS:
+ * the cursor reads them by progressive reference, a chunk per DSS.
  */
 export class DssFrameSplitter {
   private buf: Buffer = Buffer.alloc(0)

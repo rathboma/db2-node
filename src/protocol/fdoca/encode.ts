@@ -9,6 +9,8 @@ import {
   encodeTime,
   encodeTimestamp,
   timestampScale,
+  isLobSource,
+  lobBytes,
   toBytes,
   toText,
 } from '../../types'
@@ -25,13 +27,19 @@ const utf8 = (s: string) => Buffer.from(s, 'utf8')
 /**
  * Encode one non-null parameter value for its field, without the null
  * indicator. A LOB field returns its placeholder (the value's length); the
- * value itself goes in `lobData` for an EXTDTA object.
+ * value itself goes in `lobData` for an EXTDTA object, or, for a stream
+ * (`isLobSource`), in `lobStream`, with the length left unknown.
  */
 export function encodeCell(
   f: FieldDescriptor,
   value: unknown,
   littleEndian: boolean,
-): { cell: Buffer; lobData?: Buffer } {
+): { cell: Buffer; lobData?: Buffer; lobStream?: AsyncIterable<Uint8Array> } {
+  if (isLobSource(value)) {
+    if (f.kind !== 'lob')
+      throw new TypeError('only LOB parameters (BLOB, CLOB, DBCLOB, XML) take a stream')
+    return { cell: lobPlaceholder(undefined, f), lobStream: lobBytes(value) }
+  }
   switch (f.kind) {
     case 'integer':
       return { cell: encodeInteger(value, f.length as 2 | 4 | 8, littleEndian) }
@@ -80,14 +88,15 @@ function varying(data: Buffer, f: FieldDescriptor): Buffer {
 /**
  * A LOB parameter's placeholder, laid out like the ones Db2 sends in rows
  * (descriptor length X'8009'): status X'02' (the value follows in EXTDTA),
- * then the length as 8 bytes big-endian. Db2 refuses other sizes.
+ * then the length as 8 bytes big-endian, all ones when not known (a
+ * stream). Db2 refuses other sizes.
  */
-function lobPlaceholder(n: number, f: FieldDescriptor): Buffer {
+function lobPlaceholder(n: number | undefined, f: FieldDescriptor): Buffer {
   if (f.length !== LOB_PLACEHOLDER) {
     throw new Db2ProtocolError(`LOB parameters need descriptor length X'8009'`)
   }
-  const out = Buffer.alloc(9)
+  const out = Buffer.alloc(9, 0xff)
   out[0] = EXTDTA_FOLLOWS
-  out.writeBigUInt64BE(BigInt(n), 1)
+  if (n !== undefined) out.writeBigUInt64BE(BigInt(n), 1)
   return out
 }

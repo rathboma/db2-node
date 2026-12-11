@@ -54,7 +54,8 @@ export function encodeDss(fields: DssFields, payload: Uint8Array): Buffer {
   return out
 }
 
-function formatByte(f: DssFields): number {
+/** The DSS format byte: type and chaining flags. Throws RangeError on bad fields. */
+export function formatByte(f: DssFields): number {
   if (!isDssType(f.type)) throw new RangeError(`unknown DSS type ${f.type}`)
   if (!Number.isInteger(f.correlationId) || f.correlationId < 0 || f.correlationId > 0xffff) {
     throw new RangeError(`correlation id ${f.correlationId} is not 0-65535`)
@@ -70,7 +71,7 @@ function formatByte(f: DssFields): number {
   return format
 }
 
-function writeHeader(out: Buffer, length: number, format: number, correlationId: number) {
+export function writeHeader(out: Buffer, length: number, format: number, correlationId: number) {
   out.writeUInt16BE(length, 0)
   out[2] = DSS_MAGIC
   out[3] = format

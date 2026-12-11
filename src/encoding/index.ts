@@ -1,6 +1,6 @@
 // CCSID registry and codecs. See README.md#2-codecs-srcprotocol-srctypes-srcencoding.
-export type { Codec } from './codec'
-export { asBuffer } from './codec'
+export type { ChunkDecoder, Codec } from './codec'
+export { asBuffer, chunkDecoder } from './codec'
 export { BINARY_CCSID, findCodec, getCodec, hasCodec, isBinaryCcsid, knownCcsids } from './registry'
 export {
   DDM_DEFAULT_CCSID,
