@@ -827,6 +827,13 @@ pnpm test:smoke    # import dist/ from both ESM and CommonJS
 builds it on every push and fails on warnings, such as a public type that
 references one `src/index.ts` does not export.
 
+### Installing from GitHub
+
+Until a version is on npm, an app can depend on a commit:
+`"db2-node": "git+https://github.com/rathboma/db2-node.git#<sha>"`. The
+`prepare` script builds `dist/` when the package manager installs it from git
+(pnpm needs the package allowed to run build scripts).
+
 ### Releasing
 
 Releases are published to npm from CI (`.github/workflows/release.yml`) when a
