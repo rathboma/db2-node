@@ -1,0 +1,103 @@
+import { CP, DdmWriter } from '../ddm'
+import { encodeCell } from '../fdoca'
+import type { FieldDescriptor } from '../fdoca'
+import { TypedParameter } from '../../types'
+import { parameterField } from './parameter-fields'
+import type { ColumnDescriptor } from './sqldard'
+
+export interface EncodedParameters {
+  /** The SQLDTA object (FDODSC + FDODTA), for an OBJDSS after EXCSQLSTT or OPNQRY. */
+  sqldta: Buffer
+  /** EXTDTA objects with LOB values, each for its own OBJDSS after the SQLDTA, in order. */
+  extdta: Buffer[]
+  /** The fields the values were sent as. */
+  fields: FieldDescriptor[]
+}
+
+export interface SqldtaOptions {
+  /** Numbers in the server's byte order (TYPDEFNAM QTDSQLX86 is little-endian). */
+  littleEndian: boolean
+}
+
+const NGDA_SQLDTAGRP = [0x76, 0xd0]
+/** RLO: SQLDTA (X'E4') is one SQLDTAGRP. */
+const RLO_SQLDTA = [0x06, 0x71, 0xe4, 0xd0, 0x00, 0x01]
+const FIELDS_PER_TRIPLET = 84
+
+/**
+ * Build SQLDTA for one row of parameter values (DRDA: SQLDTA = FDODSC +
+ * FDODTA). `described` are the parameter descriptors from DSCSQLSTT, when
+ * known; values are converted to those types. `typed()` values and, without
+ * a description, the JS type pick the type otherwise. Every field is sent
+ * nullable; `null` and `undefined` are SQL NULL. Character data is UTF-8.
+ */
+export function encodeSqldta(
+  values: readonly unknown[],
+  described: readonly ColumnDescriptor[] | undefined,
+  options: SqldtaOptions,
+): EncodedParameters {
+  if (described && described.length !== values.length) {
+    throw new RangeError(
+      `the statement has ${described.length} parameters, ${values.length} values given`,
+    )
+  }
+  const fields = values.map((v, i) => {
+    try {
+      return parameterField(v, described?.[i])
+    } catch (err) {
+      throw parameterError(err, i)
+    }
+  })
+  const cells: Buffer[] = [Buffer.of(0)] // SQLDTAGRP null indicator: present
+  const extdta: Buffer[] = []
+  values.forEach((raw, i) => {
+    const value = raw instanceof TypedParameter ? raw.value : raw
+    if (value === null || value === undefined) {
+      cells.push(Buffer.of(0xff))
+      return
+    }
+    let encoded
+    try {
+      encoded = encodeCell(fields[i]!, value, options.littleEndian)
+    } catch (err) {
+      throw parameterError(err, i)
+    }
+    cells.push(Buffer.of(0), encoded.cell)
+    if (encoded.lobData) extdta.push(extdtaObject(encoded.lobData))
+  })
+  const sqldta = new DdmWriter()
+    .begin(CP.SQLDTA)
+    .begin(CP.FDODSC)
+    .bytes(descriptor(fields))
+    .end()
+    .begin(CP.FDODTA)
+    .bytes(Buffer.concat(cells))
+    .end()
+    .end()
+    .finish()
+  return { sqldta, extdta, fields }
+}
+
+/** FDODSC: NGDA (and CPT) triplets naming each field, then the row layout. */
+export function descriptor(fields: readonly FieldDescriptor[]): Buffer {
+  const parts: number[] = []
+  for (let i = 0; i === 0 || i < fields.length; i += FIELDS_PER_TRIPLET) {
+    const chunk = fields.slice(i, i + FIELDS_PER_TRIPLET)
+    parts.push(3 + chunk.length * 3, ...(i === 0 ? NGDA_SQLDTAGRP : [0x7f, 0x00]))
+    for (const f of chunk) parts.push(f.drdaType, f.length >> 8, f.length & 0xff)
+  }
+  parts.push(...RLO_SQLDTA)
+  return Buffer.from(parts)
+}
+
+/** EXTDTA for a (nullable) LOB parameter: a null indicator, then the value. */
+function extdtaObject(data: Buffer): Buffer {
+  return new DdmWriter().begin(CP.EXTDTA).u8(0).bytes(data).end().finish()
+}
+
+function parameterError(err: unknown, index: number): unknown {
+  if (err instanceof TypeError || err instanceof RangeError) {
+    err.message = `parameter ${index + 1}: ${err.message}`
+  }
+  return err
+}

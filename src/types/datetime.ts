@@ -1,0 +1,107 @@
+import { describe } from './integer'
+import type { TypeOptions } from './options'
+
+// DATE, TIME and TIMESTAMP travel as characters: DATE `yyyy-mm-dd`, TIME
+// `hh.mm.ss` and TIMESTAMP `yyyy-mm-dd-hh.mm.ss[.f...]` with 0-12 fraction
+// digits (Db2's ISO formats in DRDA). The driver returns SQL-style strings
+// so that values read back and print the way people write them.
+
+/** `yyyy-mm-dd` as sent. */
+export function decodeDate(text: string, mode: TypeOptions['dates']): string | Date {
+  if (mode === 'date') return localDate(text, '00:00:00')
+  return text
+}
+
+/** `hh.mm.ss` to `hh:mm:ss`. TIME stays a string in every mode. */
+export function decodeTime(text: string): string {
+  return text.replace(/\./g, ':')
+}
+
+/** `yyyy-mm-dd-hh.mm.ss.ffffff` to `yyyy-mm-dd hh:mm:ss.ffffff`, or a local `Date`. */
+export function decodeTimestamp(text: string, mode: TypeOptions['dates']): string | Date {
+  const date = text.slice(0, 10)
+  const time = text.slice(11, 19).replace(/\./g, ':')
+  const fraction = text.slice(19)
+  if (mode === 'date') return localDate(date, time, fraction.slice(1))
+  return `${date} ${time}${fraction}`
+}
+
+function localDate(date: string, time: string, fraction = ''): Date {
+  const [y, mo, d] = date.split('-').map(Number) as [number, number, number]
+  const [h, mi, s] = time.split(':').map(Number) as [number, number, number]
+  const ms = Number(fraction.padEnd(3, '0').slice(0, 3))
+  const out = new Date(y, mo - 1, d, h, mi, s, ms)
+  // The constructor reads years 0-99 as 1900-1999.
+  if (y < 100) out.setFullYear(y, mo - 1, d)
+  return out
+}
+
+const pad = (n: number, width = 2) => String(n).padStart(width, '0')
+
+const TIME_TEXT = /^(\d{2})[:.](\d{2})(?:[:.](\d{2}))?$/
+const TIMESTAMP_TEXT =
+  /^(\d{4})-(\d{2})-(\d{2})(?:[ T-](\d{2})[:.](\d{2})(?:[:.](\d{2})(?:[.,](\d{1,12}))?)?)?$/
+
+/** DATE parameter: a `Date` (local date) or `yyyy-mm-dd`. */
+export function encodeDate(value: unknown): string {
+  if (value instanceof Date) {
+    checkValid(value)
+    return `${pad(value.getFullYear(), 4)}-${pad(value.getMonth() + 1)}-${pad(value.getDate())}`
+  }
+  if (typeof value === 'string') {
+    const m = TIMESTAMP_TEXT.exec(value.trim())
+    if (m) return `${m[1]}-${m[2]}-${m[3]}`
+  }
+  throw new TypeError(`${describe(value)} is not a date (yyyy-mm-dd or Date)`)
+}
+
+/** TIME parameter: a `Date` (local time) or `hh:mm[:ss]`, sent as `hh.mm.ss`. */
+export function encodeTime(value: unknown): string {
+  if (value instanceof Date) {
+    checkValid(value)
+    return `${pad(value.getHours())}.${pad(value.getMinutes())}.${pad(value.getSeconds())}`
+  }
+  if (typeof value === 'string') {
+    const m = TIME_TEXT.exec(value.trim())
+    if (m) return `${m[1]}.${m[2]}.${m[3] ?? '00'}`
+  }
+  throw new TypeError(`${describe(value)} is not a time (hh:mm:ss or Date)`)
+}
+
+/**
+ * TIMESTAMP parameter with `scale` fraction digits (0-12): a `Date` (local
+ * time, millisecond precision) or a string such as `2024-02-29 13:45:30.123`,
+ * the ISO `T` form, or Db2's `2024-02-29-13.45.30.123456`. Sent in Db2 form.
+ */
+export function encodeTimestamp(value: unknown, scale: number): string {
+  let parts: [string, string, string, string, string, string, string]
+  if (value instanceof Date) {
+    checkValid(value)
+    parts = [
+      pad(value.getFullYear(), 4),
+      pad(value.getMonth() + 1),
+      pad(value.getDate()),
+      pad(value.getHours()),
+      pad(value.getMinutes()),
+      pad(value.getSeconds()),
+      pad(value.getMilliseconds(), 3),
+    ]
+  } else {
+    const m = typeof value === 'string' ? TIMESTAMP_TEXT.exec(value.trim()) : null
+    if (!m) throw new TypeError(`${describe(value)} is not a timestamp`)
+    parts = [m[1]!, m[2]!, m[3]!, m[4] ?? '00', m[5] ?? '00', m[6] ?? '00', m[7] ?? '']
+  }
+  const [y, mo, d, h, mi, s, f] = parts
+  const fraction = scale > 0 ? `.${f.padEnd(scale, '0').slice(0, scale)}` : ''
+  return `${y}-${mo}-${d}-${h}.${mi}.${s}${fraction}`
+}
+
+function checkValid(d: Date) {
+  if (Number.isNaN(d.getTime())) throw new RangeError('invalid Date')
+}
+
+/** Characters a TIMESTAMP with `scale` fraction digits takes on the wire. */
+export const timestampLength = (scale: number) => (scale > 0 ? 20 + scale : 19)
+
+/** Fraction digits of a TIMESTAMP from its wire length. */
+export const timestampScale = (length: number) => (length > 19 ? length - 20 : 0)

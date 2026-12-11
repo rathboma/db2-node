@@ -1,4 +1,4 @@
-import { Db2ProtocolError } from '../../errors'
+import { TruncatedDataError } from '../../errors'
 import type { Codec } from '../../encoding'
 
 /**
@@ -16,9 +16,14 @@ export class SqlFieldReader {
     this.view = new DataView(data.buffer, data.byteOffset, data.byteLength)
   }
 
+  /** Bytes left after the current position. */
+  get remaining(): number {
+    return this.data.length - this.pos
+  }
+
   private need(n: number) {
     if (this.pos + n > this.data.length) {
-      throw new Db2ProtocolError(
+      throw new TruncatedDataError(
         `SQL structure ends early: needs ${n} bytes, ${this.data.length - this.pos} left`,
         { offset: this.pos },
       )
@@ -33,6 +38,26 @@ export class SqlFieldReader {
   u8(): number {
     this.need(1)
     return this.data[this.pos++]!
+  }
+
+  /** A null indicator: true when the group that follows is present (not X'80'-X'FF'). */
+  present(): boolean {
+    return this.u8() < 0x80
+  }
+
+  i16(): number {
+    this.need(2)
+    const v = this.view.getInt16(this.pos, this.options.littleEndian)
+    this.pos += 2
+    return v
+  }
+
+  /** A 2-byte big-endian unsigned field, such as SQLCCSID. */
+  u16be(): number {
+    this.need(2)
+    const v = this.view.getUint16(this.pos, false)
+    this.pos += 2
+    return v
   }
 
   i32(): number {
@@ -69,5 +94,12 @@ export class SqlFieldReader {
 
   varchars(): string {
     return this.options.codec.decode(this.varbytes())
+  }
+
+  /** A VCM then a VCS, the mixed and single-byte forms of one name: whichever is set. */
+  name(mixed: Codec): string {
+    const m = mixed.decode(this.varbytes())
+    const s = this.varchars()
+    return m || s
   }
 }

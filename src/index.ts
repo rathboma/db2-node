@@ -18,3 +18,5 @@ export {
   UnsupportedCcsidError,
 } from './errors'
 export type { AuthErrorCode, ConnectionErrorCode, SqlErrorCode } from './errors'
+export { TypedParameter, typed } from './types'
+export type { ParameterTypeName, TypeOptions, TypedOptions } from './types'
