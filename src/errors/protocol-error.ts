@@ -22,3 +22,10 @@ export class Db2ProtocolError extends Db2Error {
     this.offset = options.offset
   }
 }
+
+/**
+ * The data ends before a field does. A Db2ProtocolError, so a reply that is
+ * cut short fails as one, while row decoders catch it to wait for the next
+ * query block.
+ */
+export class TruncatedDataError extends Db2ProtocolError {}

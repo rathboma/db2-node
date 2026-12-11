@@ -46,6 +46,29 @@ export function toInteger(value: unknown, size: 2 | 4 | 8): bigint {
   return v
 }
 
+const BOOLEAN_TEXT = new Map([
+  ['true', true],
+  ['t', true],
+  ['y', true],
+  ['yes', true],
+  ['1', true],
+  ['false', false],
+  ['f', false],
+  ['n', false],
+  ['no', false],
+  ['0', false],
+])
+
+/** BOOLEAN parameter: a boolean, 0 or 1, or a string such as 'true' or 'N'. */
+export function toBoolean(value: unknown): boolean {
+  if (typeof value === 'boolean') return value
+  if (value === 0 || value === 1 || value === 0n || value === 1n) return Boolean(value)
+  const parsed =
+    typeof value === 'string' ? BOOLEAN_TEXT.get(value.trim().toLowerCase()) : undefined
+  if (parsed === undefined) throw new TypeError(`${describe(value)} is not a boolean`)
+  return parsed
+}
+
 export function encodeInteger(value: unknown, size: 2 | 4 | 8, littleEndian: boolean): Buffer {
   const v = toInteger(value, size)
   const out = Buffer.alloc(size)

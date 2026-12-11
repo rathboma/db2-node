@@ -4,6 +4,7 @@ import {
   decodeInteger,
   decodeSmallint,
   encodeInteger,
+  toBoolean,
   toInteger,
 } from '../../../src/types'
 
@@ -48,5 +49,19 @@ describe('integers', () => {
     expect(() => toInteger({}, 4)).toThrow(TypeError)
     expect(() => toInteger(32768, 2)).toThrow(RangeError)
     expect(() => toInteger(2n ** 63n, 8)).toThrow(RangeError)
+  })
+})
+
+describe('toBoolean', () => {
+  it('accepts booleans, 0/1 and common words', () => {
+    expect([true, 1, 1n, 'true', 'Y', ' yes ', '1', 't'].map(toBoolean)).toEqual(
+      Array(8).fill(true),
+    )
+    expect([false, 0, 0n, 'false', 'N', 'no', '0', 'F'].map(toBoolean)).toEqual(
+      Array(8).fill(false),
+    )
+  })
+  it('refuses anything else instead of guessing', () => {
+    for (const v of ['maybe', '', 2, null, {}]) expect(() => toBoolean(v)).toThrow(TypeError)
   })
 })

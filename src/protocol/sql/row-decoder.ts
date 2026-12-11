@@ -1,13 +1,11 @@
-import { Db2ProtocolError } from '../../errors'
+import { Db2Error, Db2ProtocolError, TruncatedDataError } from '../../errors'
 import type { Codec } from '../../encoding'
 import { typeOptions } from '../../types'
 import type { TypeOptions } from '../../types'
-import { TruncatedDataError } from '../sql/field-reader'
-import { readSqlcaGroup } from '../sql/sqlcard'
-import type { SqlCa } from '../sql/sqlcard'
-import { Cursor, charCodec, decodeCell } from './cells'
-import type { CellContext, PendingLob, SessionCcsids } from './cells'
-import type { RowLayout } from './layout'
+import { Cursor, charCodec, decodeCell } from '../fdoca'
+import type { CellContext, PendingLob, RowLayout, SessionCcsids } from '../fdoca'
+import { readSqlcaGroup } from './sqlcard'
+import type { SqlCa } from './sqlcard'
 
 export interface RowDecoderOptions {
   /** Numbers are little-endian (TYPDEFNAM QTDSQLX86). */
@@ -23,6 +21,18 @@ export interface RowDecoderOptions {
 export type Row = unknown[]
 
 /**
+ * A row SQLCA and where it came: `row` is the number of rows decoded before
+ * it, so a warning that came with a row has the index of that row, and an
+ * error or SQLCODE 100 (no data group) the index the next row would have.
+ */
+export interface RowSqlca {
+  sqlca: SqlCa
+  row: number
+}
+
+type Waiting = { row: Row; lobs: { index: number; lob: PendingLob }[] }
+
+/**
  * Decodes QRYDTA against a row layout. Each row is an SQLCAGRP (null unless
  * the server reports something for that row) and the SQLDTAGRP of column
  * values. Rows may be split across query blocks, so a partial row is kept
@@ -34,7 +44,11 @@ export class RowDecoder {
   private tail: Uint8Array = new Uint8Array(0)
   private readonly ready: Row[] = []
   /** Rows still waiting for LOB values, oldest first. */
-  private readonly waiting: { row: Row; lobs: { index: number; lob: PendingLob }[] }[] = []
+  private readonly waiting: Waiting[] = []
+  /** Rows decoded so far, complete or waiting for LOBs. */
+  private decoded = 0
+  /** Set by an error that leaves the stream position unknown. */
+  private failure: Db2Error | undefined
 
   constructor(
     readonly layout: RowLayout,
@@ -60,23 +74,29 @@ export class RowDecoder {
   /**
    * Decode the rows in one QRYDTA object. Returns the row SQLCAs it held:
    * SQLCODE 100 at the end of the data, an error, or warnings that came
-   * with a row.
+   * with a row. Any error other than a row cut short by the end of the
+   * block leaves the decoder failed: every later call throws it again.
    */
-  pushQrydta(data: Uint8Array): SqlCa[] {
+  pushQrydta(data: Uint8Array): RowSqlca[] {
+    this.checkUsable()
     const buf = this.tail.length > 0 ? Buffer.concat([this.tail, data]) : data
     const c = new Cursor(buf)
-    const sqlcas: SqlCa[] = []
+    const sqlcas: RowSqlca[] = []
     while (c.pos < buf.length) {
       const start = c.pos
       try {
+        // Read the whole row before keeping its SQLCA, so a row split
+        // across blocks reports its SQLCA once.
         const sqlca = this.readRowSqlca(c)
-        if (sqlca) sqlcas.push(sqlca)
-        if (c.u8() >= 0x80) continue // no data group: an SQLCA-only row
-        this.addRow(this.readValues(c))
+        const values = c.u8() >= 0x80 ? undefined : this.readValues(c)
+        if (sqlca) sqlcas.push({ sqlca, row: this.decoded })
+        if (values) this.addRow(values)
       } catch (err) {
-        if (!(err instanceof TruncatedDataError)) throw err
-        this.tail = buf.slice(start)
-        return sqlcas
+        if (err instanceof TruncatedDataError) {
+          this.tail = buf.slice(start)
+          return sqlcas
+        }
+        throw this.fail(err)
       }
     }
     this.tail = new Uint8Array(0)
@@ -85,16 +105,12 @@ export class RowDecoder {
 
   /** Give the next EXTDTA object (one LOB value) to the row that waits for it. */
   pushExtdta(data: Uint8Array): void {
-    const next = this.waiting[0]
-    const lob = next?.lobs.shift()
-    if (!next || !lob) throw new Db2ProtocolError('EXTDTA with no LOB column waiting for it')
-    // A nullable LOB's EXTDTA starts with a null indicator; the row already
-    // said the value is not null.
-    const body = lob.lob.field.nullable ? data.subarray(1) : data
-    next.row[lob.index] =
-      lob.lob.field.charset === 'binary'
-        ? Buffer.from(body)
-        : charCodec(lob.lob.field, this.ctx.ccsids).decode(body)
+    this.checkUsable()
+    try {
+      this.fillLob(data)
+    } catch (err) {
+      throw this.fail(err)
+    }
     this.release()
   }
 
@@ -105,6 +121,7 @@ export class RowDecoder {
 
   /** Check that nothing was left half-read at the end of a query. */
   finish(): void {
+    this.checkUsable()
     if (this.hasPartialRow) throw new Db2ProtocolError('query data ended inside a row')
     if (this.pendingLobs > 0) {
       throw new Db2ProtocolError(`query data ended with ${this.pendingLobs} LOB values missing`)
@@ -120,10 +137,45 @@ export class RowDecoder {
     return sqlca
   }
 
-  private readValues(c: Cursor): { row: Row; lobs: { index: number; lob: PendingLob }[] } {
+  private fillLob(data: Uint8Array): void {
+    const next = this.waiting[0]
+    const lob = next?.lobs.shift()
+    if (!next || !lob) throw new Db2ProtocolError('EXTDTA with no LOB column waiting for it')
+    const { field, length } = lob.lob
+    // A nullable LOB's EXTDTA starts with a null indicator; the row already
+    // said the value is not null.
+    if (field.nullable && data[0] !== 0) {
+      throw new Db2ProtocolError('EXTDTA null indicator for a LOB the row says is not null')
+    }
+    const body = field.nullable ? data.subarray(1) : data
+    // The length in the row counts bytes (characters for DBCS).
+    const bytes = field.charset === 'dbc' ? body.length / 2 : body.length
+    if (length >= 0 && bytes !== length) {
+      throw new Db2ProtocolError(`EXTDTA has ${bytes} bytes, the row said ${length}`)
+    }
+    next.row[lob.index] =
+      field.charset === 'binary'
+        ? Buffer.from(body)
+        : charCodec(field, this.ctx.ccsids).decode(body)
+  }
+
+  private checkUsable(): void {
+    if (this.failure) throw this.failure
+  }
+
+  /** Remember an error that leaves the stream position unknown. */
+  private fail(err: unknown): Db2Error {
+    this.failure =
+      err instanceof Db2Error
+        ? err
+        : new Db2ProtocolError(`bad query data: ${(err as Error).message}`, { cause: err })
+    return this.failure
+  }
+
+  private readValues(c: Cursor): Waiting {
     const fields = this.layout.fields
     const row: Row = new Array(fields.length)
-    const lobs: { index: number; lob: PendingLob }[] = []
+    const lobs: Waiting['lobs'] = []
     for (let i = 0; i < fields.length; i++) {
       const f = fields[i]!
       if (f.nullable && c.u8() >= 0x80) {
@@ -137,7 +189,8 @@ export class RowDecoder {
     return { row, lobs }
   }
 
-  private addRow(entry: { row: Row; lobs: { index: number; lob: PendingLob }[] }) {
+  private addRow(entry: Waiting) {
+    this.decoded++
     this.waiting.push(entry)
     this.release()
   }

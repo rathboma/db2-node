@@ -41,7 +41,13 @@ export function encodeSqldta(
       `the statement has ${described.length} parameters, ${values.length} values given`,
     )
   }
-  const fields = values.map((v, i) => parameterField(v, described?.[i]))
+  const fields = values.map((v, i) => {
+    try {
+      return parameterField(v, described?.[i])
+    } catch (err) {
+      throw parameterError(err, i)
+    }
+  })
   const cells: Buffer[] = [Buffer.of(0)] // SQLDTAGRP null indicator: present
   const extdta: Buffer[] = []
   values.forEach((raw, i) => {

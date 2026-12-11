@@ -1,8 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { getCodec } from '../../../../src/encoding'
 import { CP, readDdmObjects, readParameters } from '../../../../src/protocol/ddm'
-import { RowDecoder, drdaTypeName, parseRowDescriptor } from '../../../../src/protocol/fdoca'
-import { encodeSqldta, parameterField, parseSqldard } from '../../../../src/protocol/sql'
+import { drdaTypeName, parseRowDescriptor } from '../../../../src/protocol/fdoca'
+import {
+  RowDecoder,
+  encodeSqldta,
+  parameterField,
+  parseSqldard,
+} from '../../../../src/protocol/sql'
 import type { ColumnDescriptor } from '../../../../src/protocol/sql'
 import { typed } from '../../../../src/types'
 import { received, recordedObjects, sent } from '../../../helpers/recorded-objects'
@@ -191,6 +196,28 @@ describe('encodeSqldta', () => {
       ),
     ).toThrow(/parameter 2: string "abc" is not an integer/)
     expect(() => encodeSqldta([1], [], le)).toThrow(/0 parameters, 1 values/)
+  })
+
+  it('checks DECIMAL precision and scale, naming the parameter', () => {
+    expect(() => encodeSqldta([typed('DECIMAL', '0.' + '1'.repeat(40))], undefined, le)).toThrow(
+      /parameter 1: 40 fraction digits do not fit DECIMAL\(31\)/,
+    )
+    expect(() => encodeSqldta([typed('DECIMAL', 1, { precision: 32 })], undefined, le)).toThrow(
+      /precision 32/,
+    )
+    expect(() =>
+      encodeSqldta([typed('DECIMAL', 1, { precision: 5, scale: 6 })], undefined, le),
+    ).toThrow(/scale 6/)
+    expect(() => encodeSqldta([typed('DECIMAL', 'abc')], undefined, le)).toThrow(
+      /parameter 1: string "abc" is not a decimal/,
+    )
+  })
+
+  it('sends integers past 2**53 as DOUBLE, and BOOLEAN strings by meaning', () => {
+    expect(drdaTypeName(parameterField(1e20).drdaType)).toBe('FLOAT8')
+    expect(drdaTypeName(parameterField(2 ** 40).drdaType)).toBe('INTEGER8')
+    expect(roundTrip([1e20])).toEqual([1e20])
+    expect(roundTrip([typed('BOOLEAN', 'false'), typed('BOOLEAN', 'Y')])).toEqual([false, true])
   })
 
   it('falls back to the JS type for described types it does not know', () => {

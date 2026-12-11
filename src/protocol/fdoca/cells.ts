@@ -1,4 +1,4 @@
-import { Db2ProtocolError } from '../../errors'
+import { Db2ProtocolError, TruncatedDataError } from '../../errors'
 import { getCodec } from '../../encoding'
 import type { Codec } from '../../encoding'
 import {
@@ -16,7 +16,6 @@ import {
   packedLength,
 } from '../../types'
 import type { TypeOptions } from '../../types'
-import { TruncatedDataError } from '../sql/field-reader'
 import { EXTDTA_FOLLOWS } from './encode'
 import type { FieldDescriptor } from './layout'
 

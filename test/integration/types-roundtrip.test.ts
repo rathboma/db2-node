@@ -143,6 +143,8 @@ describeWithProfile('default')('data types: round trips', () => {
       ['GRAPHIC(3)', '日  '],
       ['CLOB(1K)', text],
       ['DBCLOB(1K)', text],
+      ['CLOB(1K)', ''],
+      ['DBCLOB(1K)', ''],
     ])('%s round-trips non-ASCII text', async (type, v) => {
       expect(await echo(type, v)).toBe(v)
     })
@@ -155,6 +157,7 @@ describeWithProfile('default')('data types: round trips', () => {
       ['VARCHAR(8) FOR BIT DATA', Buffer.from('000102', 'hex')],
       ['VARBINARY(8)', Buffer.alloc(0)],
       ['BLOB(1K)', Buffer.from('cafe', 'hex')],
+      ['BLOB(1K)', Buffer.alloc(0)],
     ])('%s round-trips bytes', async (type, v) => {
       expect(await echo(type, v)).toEqual(v)
     })

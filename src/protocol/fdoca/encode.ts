@@ -4,6 +4,7 @@ import {
   encodeDecfloat,
   encodeFloat,
   encodeInteger,
+  toBoolean,
   encodePacked,
   encodeTime,
   encodeTimestamp,
@@ -41,7 +42,7 @@ export function encodeCell(
     case 'decfloat':
       return { cell: encodeDecfloat(value, f.length as 8 | 16) }
     case 'boolean':
-      return { cell: Buffer.of(value ? 1 : 0) }
+      return { cell: Buffer.of(toBoolean(value) ? 1 : 0) }
     case 'date':
       return { cell: fixedText(encodeDate(value), f.length) }
     case 'time':

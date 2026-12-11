@@ -11,6 +11,19 @@ import {
 } from '../../../src/types'
 
 describe('dates and times', () => {
+  it('builds local Dates on days that were DST changes in 2000 but not in that year', () => {
+    const tz = process.env.TZ
+    process.env.TZ = 'America/New_York'
+    try {
+      const d = decodeTimestamp('2024-04-02-02.30.00', 'date') as Date
+      expect([d.getHours(), d.getMinutes()]).toEqual([2, 30])
+      expect((decodeDate('0012-04-02', 'date') as Date).getFullYear()).toBe(12)
+    } finally {
+      if (tz === undefined) delete process.env.TZ
+      else process.env.TZ = tz
+    }
+  })
+
   it('decodes to SQL-style strings', () => {
     expect(decodeDate('2024-02-29', 'string')).toBe('2024-02-29')
     expect(decodeTime('13.45.30')).toBe('13:45:30')

@@ -84,7 +84,8 @@ function describedField(d: ColumnDescriptor, value: unknown): FieldDescriptor | 
 
 function inferredField(value: unknown): FieldDescriptor {
   if (typeof value === 'number') {
-    if (!Number.isInteger(value)) return DOUBLE()
+    // Integers past 2**53 are already rounded: send them as the double they are.
+    if (!Number.isSafeInteger(value)) return DOUBLE()
     return value >= -0x80000000 && value <= 0x7fffffff ? INTEGER() : BIGINT()
   }
   if (typeof value === 'bigint') return BIGINT()
@@ -97,6 +98,24 @@ function inferredField(value: unknown): FieldDescriptor {
   return text(typeof value === 'string' ? byteLength(value) : 0)
 }
 
+/** Db2's largest DECIMAL precision. */
+const MAX_PRECISION = 31
+
+function decimalField(value: unknown, precision = MAX_PRECISION, scale?: number) {
+  const s = scale ?? (value == null ? 0 : parseDecimal(value).fraction.length)
+  if (!Number.isInteger(precision) || precision < 1 || precision > MAX_PRECISION) {
+    throw new RangeError(`DECIMAL precision ${precision} is not between 1 and ${MAX_PRECISION}`)
+  }
+  if (!Number.isInteger(s) || s < 0 || s > precision) {
+    throw new RangeError(
+      scale === undefined
+        ? `${s} fraction digits do not fit DECIMAL(${precision}); pass a smaller scale`
+        : `DECIMAL scale ${s} is not between 0 and the precision ${precision}`,
+    )
+  }
+  return field(0x0e, (precision << 8) | s)
+}
+
 function typedField(p: TypedParameter): FieldDescriptor {
   const { value, options: o } = p
   const builders: Record<ParameterTypeName, () => FieldDescriptor> = {
@@ -105,10 +124,7 @@ function typedField(p: TypedParameter): FieldDescriptor {
     BIGINT,
     REAL: () => field(0x0c, 4),
     DOUBLE,
-    DECIMAL: () => {
-      const scale = o.scale ?? (value == null ? 0 : parseDecimal(value).fraction.length)
-      return field(0x0e, ((o.precision ?? 31) << 8) | scale)
-    },
+    DECIMAL: () => decimalField(value, o.precision, o.scale),
     DECFLOAT: () => field(0xba, o.digits === 16 ? 8 : 16),
     VARCHAR: () => text(byteLength(value)),
     CLOB: () => field(0xce, LOB_LENGTH),

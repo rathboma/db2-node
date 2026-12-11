@@ -9,10 +9,15 @@ import { CP, DdmWriter, parameterMap, readU64 } from '../../../src/protocol/ddm'
 import type { DdmObject } from '../../../src/protocol/ddm'
 import { DssType } from '../../../src/protocol/dss'
 import type { ChainEntry } from '../../../src/protocol/dss'
-import { RowDecoder, parseRowDescriptor } from '../../../src/protocol/fdoca'
-import type { Row } from '../../../src/protocol/fdoca'
-import { encodeSqldta, encodeSqlstt, parseSqlcard, parseSqldard } from '../../../src/protocol/sql'
-import type { ColumnDescriptor, SqlCa } from '../../../src/protocol/sql'
+import { parseRowDescriptor } from '../../../src/protocol/fdoca'
+import {
+  RowDecoder,
+  encodeSqldta,
+  encodeSqlstt,
+  parseSqlcard,
+  parseSqldard,
+} from '../../../src/protocol/sql'
+import type { ColumnDescriptor, Row, SqlCa } from '../../../src/protocol/sql'
 import { replyGroups } from '../../../src/session'
 import type { TypeOptions } from '../../../src/types'
 
@@ -165,7 +170,7 @@ async function fetchAll(
     let ended = false
     for (const o of replies!) {
       if (o.codePoint === CP.QRYDTA) {
-        for (const ca of decoder.pushQrydta(o.data)) {
+        for (const { sqlca: ca } of decoder.pushQrydta(o.data)) {
           if (ca.sqlcode < 0) throw sqlError(ca)
           if (ca.sqlcode === 100) ended = true
           else warnings.push(ca)

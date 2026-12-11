@@ -115,15 +115,19 @@ Pure functions over `Buffer`s with no I/O. This is where most of the unit tests 
 - **FD:OCA** (`protocol/fdoca/`): `parseRowDescriptor()` turns a `QRYDSC`
   (NGDA `0x76 D0` triplets, `0x7F` continuations for more than 84 columns, RLO
   `0x71` E0/F0) into a `RowLayout` of `FieldDescriptor`s; late MDD/SDA
-  descriptors are refused with `Db2ProtocolError`. `RowDecoder` decodes `QRYDTA`
-  (each row is a row SQLCA, then the `SQLDTAGRP` null indicator, then cells),
-  keeps a row cut across two blocks until the rest arrives, and fills LOB cells
-  from `EXTDTA` in column order. `encodeCell()` writes one parameter cell.
+  descriptors are refused with `Db2ProtocolError`, as are lengths a type cannot
+  have. `decodeCell()` reads one cell and `encodeCell()` writes one. This folder
+  does not import `protocol/sql/`; the dependency goes one way.
 - **SQL structures** (`protocol/sql/`): `SQLCARD` (sqlcode, sqlstate, tokens,
   diagnostics), `SQLDARD` (`parseSqldard()`: column descriptors with names,
   labels, UDT and base table/column), `SQLDTA` (`encodeSqldta()`: FDODSC + FDODTA
   + `EXTDTA` objects for LOBs; the parameter types come from `DSCSQLSTT`, from
-  `typed()`, or from the JS value), `SQLSTT`.
+  `typed()`, or from the JS value), `SQLSTT`. `RowDecoder` decodes `QRYDTA`
+  (each row is a row SQLCA, then the `SQLDTAGRP` null indicator, then cells),
+  keeps a row cut across two blocks until the rest arrives, fills LOB cells from
+  `EXTDTA` in column order (checking each size against the row), and returns
+  row SQLCAs with the index of their row. After any other error it stays failed,
+  because the stream position is lost.
 - **Types** (`types/`): one codec per Db2 type family (integer, float, packed and
   zoned decimal, decfloat (DPD), datetime, binary) plus `options.ts` (how BIGINT,
   DECIMAL and dates map to JS) and `parameter.ts` (`typed()`). Numerics take a

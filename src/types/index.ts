@@ -2,7 +2,14 @@
 export { DEFAULT_TYPE_OPTIONS, typeOptions } from './options'
 export type { TypeOptions } from './options'
 export { SqlType, sqlTypeName, sqlTypeNullable } from './sql-types'
-export { decodeBigint, decodeInteger, decodeSmallint, encodeInteger, toInteger } from './integer'
+export {
+  decodeBigint,
+  decodeInteger,
+  decodeSmallint,
+  encodeInteger,
+  toBoolean,
+  toInteger,
+} from './integer'
 export { decodeDouble, decodeReal, encodeFloat } from './float'
 export { decodePacked, decodeZoned, encodePacked, packedLength, parseDecimal } from './decimal'
 export type { ParsedDecimal } from './decimal'

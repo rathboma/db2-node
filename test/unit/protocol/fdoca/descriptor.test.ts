@@ -72,3 +72,21 @@ describe('fieldDescriptor', () => {
     expect(drdaTypeName(0x99)).toBe("X'99'")
   })
 })
+
+describe('fieldDescriptor lengths', () => {
+  it('refuses lengths the cell decoders cannot read', () => {
+    for (const [type, length] of [
+      [0x0a, 2], // FLOAT8 of 2 bytes
+      [0x02, 3], // INTEGER of 3 bytes
+      [0xba, 4], // DECFLOAT of 4 bytes
+      [0xbe, 2], // BOOLEAN of 2 bytes
+      [0x0e, 0x2001], // DECIMAL(32, 1)
+      [0x0e, 0x0506], // DECIMAL(5, 6)
+      [0xc8, 0x0009], // LOB without X'8000'
+      [0xc8, 0x800a], // LOB placeholder past 9 bytes
+    ] as const) {
+      expect(() => fieldDescriptor(type, length), `${type}/${length}`).toThrow(Db2ProtocolError)
+    }
+    expect(fieldDescriptor(0xc8, 0x8009).kind).toBe('lob')
+  })
+})

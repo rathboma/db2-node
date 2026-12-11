@@ -30,8 +30,9 @@ function localDate(date: string, time: string, fraction = ''): Date {
   const [y, mo, d] = date.split('-').map(Number) as [number, number, number]
   const [h, mi, s] = time.split(':').map(Number) as [number, number, number]
   const ms = Number(fraction.padEnd(3, '0').slice(0, 3))
-  const out = new Date(2000, mo - 1, d, h, mi, s, ms)
-  out.setFullYear(y) // years before 100 would otherwise mean 19xx
+  const out = new Date(y, mo - 1, d, h, mi, s, ms)
+  // The constructor reads years 0-99 as 1900-1999.
+  if (y < 100) out.setFullYear(y, mo - 1, d)
   return out
 }
 

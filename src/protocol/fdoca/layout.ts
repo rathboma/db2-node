@@ -40,6 +40,12 @@ export function fieldDescriptor(
     )
   }
   const packed = type.kind === 'decimal' || type.kind === 'zoned'
+  if (!validLength(type.kind, length)) {
+    throw new Db2ProtocolError(
+      `${type.name} with length X'${length.toString(16)}'`,
+      offset === undefined ? {} : { offset },
+    )
+  }
   return {
     drdaType,
     nullable: (drdaType & 1) === 1,
@@ -49,4 +55,24 @@ export function fieldDescriptor(
     precision: packed ? length >> 8 : 0,
     scale: packed ? length & 0xff : 0,
   }
+}
+
+const FIXED_SIZES: Partial<Record<FieldKind, number[]>> = {
+  integer: [1, 2, 4, 8],
+  float: [4, 8],
+  decfloat: [8, 16],
+  boolean: [1],
+}
+
+/** Reject descriptor lengths the cell decoders cannot read safely. */
+function validLength(kind: FieldKind, length: number): boolean {
+  const sizes = FIXED_SIZES[kind]
+  if (sizes) return sizes.includes(length)
+  if (kind === 'decimal' || kind === 'zoned') {
+    const precision = length >> 8
+    return precision >= 1 && precision <= 31 && (length & 0xff) <= precision
+  }
+  if (kind === 'lob')
+    return (length & 0x8000) !== 0 && (length & 0x7fff) >= 1 && (length & 0x7fff) <= 9
+  return true
 }
