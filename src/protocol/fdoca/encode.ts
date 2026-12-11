@@ -8,6 +8,7 @@ import {
   encodePacked,
   encodeTime,
   encodeTimestamp,
+  encodeTimestampTz,
   timestampScale,
   isLobSource,
   lobBytes,
@@ -57,6 +58,9 @@ export function encodeCell(
       return { cell: fixedText(encodeTime(value), f.length) }
     case 'timestamp':
       return { cell: fixedText(encodeTimestamp(value, timestampScale(f.length)), f.length) }
+    case 'timestamptz':
+      // Sent as VARCHAR text (see parameter-fields.ts), which Db2 casts.
+      return { cell: varying(utf8(encodeTimestampTz(value)), f) }
     case 'varying':
     case 'rowid':
       return { cell: varying(f.charset === 'binary' ? toBytes(value) : utf8(toText(value)), f) }

@@ -14,6 +14,7 @@ import {
   decodeSmallint,
   decodeTime,
   decodeTimestamp,
+  decodeTimestampTz,
   decodeZoned,
   packedLength,
 } from '../../types'
@@ -122,6 +123,8 @@ export function decodeCell(c: Cursor, f: FieldDescriptor, ctx: CellContext): unk
       return decodeTime(text(c, f, ctx, f.length))
     case 'timestamp':
       return decodeTimestamp(text(c, f, ctx, f.length), ctx.types.dates)
+    case 'timestamptz':
+      return decodeTimestampTz(text(c, f, ctx, f.length).trimEnd(), ctx.types.dates)
     case 'fixed':
       return f.charset === 'binary' ? bytes(c, f.length) : text(c, f, ctx, f.length * unitBytes(f))
     case 'varying':

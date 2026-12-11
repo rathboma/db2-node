@@ -18,8 +18,8 @@ importers:
         specifier: ^5.1.2
         version: 5.1.2(vitest@5.1.2)
       db2-zos-emulator:
-        specifier: github:rathboma/DB2-IBM-zos-dev-emulator#17399734a6b35afb18051888f14e35d3b6ac24d2
-        version: https://codeload.github.com/rathboma/DB2-IBM-zos-dev-emulator/tar.gz/17399734a6b35afb18051888f14e35d3b6ac24d2
+        specifier: github:rathboma/DB2-IBM-zos-dev-emulator#c213861ab17daa0b53026310a972ca1b96d9d865
+        version: https://codeload.github.com/rathboma/DB2-IBM-zos-dev-emulator/tar.gz/c213861ab17daa0b53026310a972ca1b96d9d865
       eslint:
         specifier: ^10.16.0
         version: 10.16.0
@@ -980,8 +980,8 @@ packages:
     resolution: {integrity: sha512-8BPK2r+sKWC8sDinRwLwrFMq2lXTBBwzYYEB9LiCznfMurOi4FOvQflq3XOLGG+HPdMSVpe+k/s96+AtDEOgPg==}
     engines: {node: '>= 8'}
 
-  db2-zos-emulator@https://codeload.github.com/rathboma/DB2-IBM-zos-dev-emulator/tar.gz/17399734a6b35afb18051888f14e35d3b6ac24d2:
-    resolution: {tarball: https://codeload.github.com/rathboma/DB2-IBM-zos-dev-emulator/tar.gz/17399734a6b35afb18051888f14e35d3b6ac24d2}
+  db2-zos-emulator@https://codeload.github.com/rathboma/DB2-IBM-zos-dev-emulator/tar.gz/c213861ab17daa0b53026310a972ca1b96d9d865:
+    resolution: {tarball: https://codeload.github.com/rathboma/DB2-IBM-zos-dev-emulator/tar.gz/c213861ab17daa0b53026310a972ca1b96d9d865}
     version: 0.1.0
     engines: {node: '>=22.13'}
     hasBin: true
@@ -2721,7 +2721,7 @@ snapshots:
       shebang-command: 2.0.0
       which: 2.0.2
 
-  db2-zos-emulator@https://codeload.github.com/rathboma/DB2-IBM-zos-dev-emulator/tar.gz/17399734a6b35afb18051888f14e35d3b6ac24d2: {}
+  db2-zos-emulator@https://codeload.github.com/rathboma/DB2-IBM-zos-dev-emulator/tar.gz/c213861ab17daa0b53026310a972ca1b96d9d865: {}
 
   debug@4.4.3:
     dependencies:

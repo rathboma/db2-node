@@ -3,9 +3,11 @@ import {
   decodeDate,
   decodeTime,
   decodeTimestamp,
+  decodeTimestampTz,
   encodeDate,
   encodeTime,
   encodeTimestamp,
+  encodeTimestampTz,
   timestampLength,
   timestampScale,
 } from '../../../src/types'
@@ -81,5 +83,28 @@ describe('dates and times', () => {
   it('relates TIMESTAMP length and scale', () => {
     expect([timestampLength(0), timestampLength(6), timestampLength(12)]).toEqual([19, 26, 32])
     expect([timestampScale(19), timestampScale(26), timestampScale(32)]).toEqual([0, 6, 12])
+  })
+})
+
+describe('TIMESTAMP WITH TIME ZONE', () => {
+  it('decodes to the SQL form with its zone, or to the instant', () => {
+    expect(decodeTimestampTz('2024-02-29-13.45.30.123456+05:30', 'string')).toBe(
+      '2024-02-29 13:45:30.123456+05:30',
+    )
+    expect(decodeTimestampTz('2024-02-29-13.45.30-08:00', 'string')).toBe(
+      '2024-02-29 13:45:30-08:00',
+    )
+    expect(decodeTimestampTz('2024-02-29-13.45.30.123456+05:30', 'date')).toEqual(
+      new Date('2024-02-29T08:15:30.123Z'),
+    )
+  })
+
+  it('encodes a Date in UTC and passes strings through', () => {
+    expect(encodeTimestampTz(new Date('2024-02-29T13:45:30.25Z'))).toBe(
+      '2024-02-29-13.45.30.250+00:00',
+    )
+    expect(encodeTimestampTz(' 2024-02-29 13:45:30+01:00 ')).toBe('2024-02-29 13:45:30+01:00')
+    expect(() => encodeTimestampTz(new Date(NaN))).toThrow(RangeError)
+    expect(() => encodeTimestampTz(5)).toThrow(TypeError)
   })
 })
