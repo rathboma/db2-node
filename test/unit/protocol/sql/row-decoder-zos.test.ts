@@ -21,7 +21,7 @@ const zosProfile = buildServerProfile(
     svrcod: 0,
     prdid: 'DSN12015',
     typdefnam: 'QTDSQL370',
-    typdefovr: { sbc: 37, mbc: 37 },
+    typdefovr: { sbc: 37 },
     crrtkn: undefined,
     rdbinttkn: undefined,
     pkgdftcst: undefined,
@@ -81,6 +81,19 @@ describe('z/OS-style query data (QTDSQL370, EBCDIC)', () => {
     expect(ctx.parameters.littleEndian).toBe(true)
     expect(ctx.reply.sqlcard).toMatchObject({ littleEndian: false })
     expect(ctx.reply.sqlcard.codec.ccsid).toBe(37)
+  })
+
+  it('keeps running statements when the server CCSID has no codec', () => {
+    const japanese = { ...zosProfile, ccsids: { sbc: 290, dbc: 300, mbc: 930 } }
+    const ctx = sqlContext(japanese)
+    expect(ctx.rows.sqlcaCodec.ccsid).toBe(37)
+    expect(ctx.reply.sqlcard.mixedCodec?.ccsid).toBe(37)
+    const ibmi = {
+      ...zosProfile,
+      product: 'IBMI' as const,
+      ccsids: { sbc: 65535, dbc: undefined, mbc: undefined },
+    }
+    expect(sqlContext(ibmi).rows.sqlcaCodec.ccsid).toBe(37)
   })
 
   it('accepts an unknown column CCSID and fails only when the column is read', () => {

@@ -1,7 +1,7 @@
 # Hand-built Db2 for z/OS style query reply (not recorded: no z/OS server is
 # available, see README.md#other-platforms-zos-and-ibm-i). The server profile is
 # TYPDEFNAM QTDSQL370 (big-endian integers, System/370 hexadecimal floats)
-# with TYPDEFOVR CCSIDSBC 37 and CCSIDMBC 37: an EBCDIC subsystem. Late
+# with TYPDEFOVR CCSIDSBC 37 only: an SBCS EBCDIC subsystem. Late
 # descriptors (MDD + SDA) give a Unicode column CCSID 1208, a German column
 # CCSID 273, and a FOR BIT DATA column CCSID 65535.
 

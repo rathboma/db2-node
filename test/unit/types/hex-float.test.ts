@@ -38,8 +38,12 @@ describe('System/370 hexadecimal floating point', () => {
   })
 
   it('covers the whole HFP range', () => {
+    // The largest HFP value has 56 fraction bits and rounds up to 2^252 as a
+    // double, which is just past what HFP holds, so it does not encode back.
     const max = decodeHexFloat(hex('7fffffffffffffff'), 0, 8)
-    expect(max).toBeCloseTo(7.237005577332262e75, -60)
+    expect(max).toBe(2 ** 252)
+    expect(() => encodeHexFloat(max, 8)).toThrow(RangeError)
+    expect(encodeHexFloat(2 ** 252 * (1 - 2 ** -53), 8)).toEqualBytes(hex('7ffffffffffffff8'))
     const min = decodeHexFloat(hex('0010000000000000'), 0, 8)
     expect(min).toBe(16 ** -65)
     expect(encodeHexFloat(16 ** -65, 8)).toEqualBytes(hex('0010000000000000'))

@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { Db2ProtocolError } from '../../../../src/errors'
-import { drdaTypeName, fieldDescriptor, parseRowDescriptor } from '../../../../src/protocol/fdoca'
+import {
+  charCodec,
+  drdaTypeName,
+  fieldDescriptor,
+  parseRowDescriptor,
+} from '../../../../src/protocol/fdoca'
 import { CP, received, recordedObjects } from '../../../helpers/recorded-objects'
 
 const hex = (h: string) => Buffer.from(h.replace(/ /g, ''), 'hex')
@@ -102,6 +107,8 @@ describe('late environmental descriptors (MDD + SDA)', () => {
   it('keeps a 65535 CCSID on DBCS fields, which then fail when read', () => {
     const layout = parseRowDescriptor(hex(mdd('39') + sda('83', '0000ffff') + '0676d0830004'))
     expect(layout.fields[0]).toMatchObject({ charset: 'dbc', ccsid: 65535 })
+    const ccsids = { sbc: 1208, dbc: 1200, mbc: 1208 }
+    expect(() => charCodec(layout.fields[0]!, ccsids)).toThrow(/65535/)
   })
 
   it('ignores the CCSID of non-character fields', () => {

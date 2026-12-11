@@ -502,8 +502,8 @@ LOBs are buffered whole today: a value must fit in one DSS chain (256 MiB, see
 Every type has nullable and non-null variants and round-trip tests against a real
 server (`types-seed.test.ts`, `types-roundtrip.test.ts`).
 
-DATE and TIME are read in any Db2 format, since a z/OS or IBM i server may send
-its installation default instead of ISO: USA (`mm/dd/yyyy`, `hh:mm AM`), EUR
+DATE and TIME are read in any Db2 format, in case a z/OS or IBM i server sends
+its installation default instead of ISO (not yet seen on a live server): USA (`mm/dd/yyyy`, `hh:mm AM`), EUR
 (`dd.mm.yyyy`, `hh.mm.ss`) and JIS come back as `yyyy-mm-dd` and `hh:mm:ss`.
 
 ## Other platforms (z/OS and IBM i)
@@ -531,11 +531,19 @@ and the code path for each:
   sends `QTDSQLX86` data (little-endian, IEEE) and the server converts.
   `QTDSQL370` meaning hexadecimal floats is taken from DRDA's System/370
   environment and has not been checked against a live z/OS server.
+- **SQLCA text** uses the server's single-byte CCSID; one without a codec
+  falls back to EBCDIC 37 on a big-endian server and UTF-8 otherwise
+  (`session/sqlca-codec.ts`), so SQLSTATEs stay readable and statements still
+  run. The SQLCA of a failed connect comes before the server names its
+  CCSIDs, so it is read as UTF-8 for LUW (`QDB2/...` server classes) and
+  EBCDIC 37 otherwise.
 - **Character data**: the server's CCSIDs from `ACCRDBRM` decode most
   columns; an MDD/SDA pair in `QRYDSC` overrides one column's CCSID. The
   driver sends its own text in UTF-8 everywhere. Single-byte EBCDIC is
   covered (see Encoding); double-byte and mixed EBCDIC (Japanese, Chinese,
   Korean host CCSIDs) is not yet, and fails only the columns that use it.
+  Statement text goes in the mixed part of `SQLSTT` as UTF-8, as `ACCRDB`
+  declares, on non-Unicode LUW databases too.
 - **Packages**: Db2 for z/OS and IBM i do not ship the CLI packages, so
   someone with BIND authority binds them once from a Db2 client. Sites that
   bind into their own collection set `packageCollection` (or

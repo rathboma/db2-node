@@ -23,7 +23,10 @@ export function decodeHexFloat(b: Uint8Array, at: number, size: 4 | 8): number {
 
 /**
  * REAL as the shortest decimal that encodes to the same HFP bits, so a stored
- * 1.1 comes back as 1.1 (as `decodeReal` does for IEEE).
+ * 1.1 comes back as 1.1 (as `decodeReal` does for IEEE). This assumes the
+ * server rounded to nearest when it made the value; if it truncated, the
+ * search can miss and the exact (longer) value comes back, which is still
+ * the stored number. Not yet checked against Db2 for z/OS.
  */
 export function decodeHexReal(b: Uint8Array, at: number): number {
   const v = decodeHexFloat(b, at, 4)

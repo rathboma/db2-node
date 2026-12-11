@@ -39,6 +39,7 @@ import { buildServerProfile, classIsLittleEndian } from './server-profile'
 import type { ServerProfile } from './server-profile'
 import { VERSION } from '../version'
 import { REQUESTER_DATA } from './requester'
+import { connectSqlcaCodec } from './sqlca-codec'
 
 /** Sends commands as one request chain and returns each command's reply objects. */
 export type Exchange = (commands: Buffer[]) => Promise<DdmObject[][]>
@@ -99,10 +100,11 @@ export async function handshake(
     expectReply(secchkReplies!, CP.SECCHKRM, ctx('checking credentials', codec)),
   )
   if (check.secchkcd !== 0) throw authError(check.secchkcd)
-  // An SQLCARD explaining a failed ACCRDB comes in the server's own byte order.
+  // An SQLCARD explaining a failed ACCRDB comes in the server's own byte
+  // order and CCSID, which it has not named yet: both are guessed.
   const accessCtx = ctx(`accessing database ${options.database}`, codec, {
     littleEndian: classIsLittleEndian(attrs.srvclsnm),
-    codec: getCodec(TYPDEFOVR.sbc),
+    codec: connectSqlcaCodec(attrs.srvclsnm),
   })
   const accrdbReply = parseAccrdbrm(expectReply(accrdbReplies!, CP.ACCRDBRM, accessCtx), codec)
   return buildServerProfile(attrs, accrdbReply, codec.ccsid, options.database)

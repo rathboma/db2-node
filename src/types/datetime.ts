@@ -6,11 +6,12 @@ import type { TypeOptions } from './options'
 // digits (Db2's ISO formats in DRDA). The driver returns SQL-style strings
 // so that values read back and print the way people write them.
 //
-// A server may send DATE and TIME in its installation's default format
-// instead (Db2 for z/OS DATE/TIME in DSNHDECP, IBM i job date format): USA
-// `mm/dd/yyyy` and `hh:mm AM`, EUR `dd.mm.yyyy` and `hh.mm.ss`, JIS
-// `yyyy-mm-dd` and `hh:mm:ss`. Those are read into the ISO forms. TIMESTAMP
-// has one format everywhere.
+// In case a server sends DATE and TIME in its installation's default format
+// instead (Db2 for z/OS DATE/TIME in DSNHDECP, IBM i job date format; not
+// yet seen on a live server), USA `mm/dd/yyyy` and `hh:mm AM`, EUR
+// `dd.mm.yyyy` and `hh.mm.ss` and JIS `yyyy-mm-dd` and `hh:mm:ss` are read
+// into the ISO forms. USA times have no seconds, and USA `12:00 AM` reads
+// as midnight (00:00:00), never 24:00:00. TIMESTAMP has one format everywhere.
 
 const USA_DATE = /^(\d{2})\/(\d{2})\/(\d{4})$/
 const EUR_DATE = /^(\d{2})\.(\d{2})\.(\d{4})$/

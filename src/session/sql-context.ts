@@ -3,6 +3,7 @@ import type { Codec } from '../encoding'
 import type { ExpectReplyOptions } from '../protocol/commands'
 import type { RowDecoderOptions, SqldtaOptions } from '../protocol/sql'
 import { REQUESTER_DATA } from './requester'
+import { sqlcaCodec as sqlcaCodecFor } from './sqlca-codec'
 import type { ServerProfile } from './server-profile'
 
 /** What SQL commands need to know about the session to encode and decode. */
@@ -31,7 +32,9 @@ const FALLBACK_CCSID = 1208
 export function sqlContext(server: ServerProfile): SqlContext {
   const { ccsids } = server
   const ddmCodec = getCodec(server.ddmCcsid)
-  const sqlcaCodec = getCodec(ccsids.sbc || FALLBACK_CCSID)
+  // A missing CCSID means the server sends UTF-8, as the driver asked; an
+  // unknown one must not stop every statement (sqlca-codec.ts).
+  const sqlcaCodec = sqlcaCodecFor(ccsids.sbc || FALLBACK_CCSID, server.littleEndian)
   return {
     rdbnam: server.database,
     ddmCodec,
@@ -49,7 +52,7 @@ export function sqlContext(server: ServerProfile): SqlContext {
       sqlcard: {
         littleEndian: server.littleEndian,
         codec: sqlcaCodec,
-        mixedCodec: getCodec(ccsids.mbc || ccsids.sbc || FALLBACK_CCSID),
+        mixedCodec: sqlcaCodecFor(ccsids.mbc || ccsids.sbc || FALLBACK_CCSID, server.littleEndian),
       },
     },
   }
