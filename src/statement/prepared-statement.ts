@@ -54,6 +54,7 @@ export class PreparedStatement {
     prepareSqlca: SqlCa | undefined,
   ) {
     this.warnings = warningsOf(prepareSqlca)
+    session.openStatements.add(this)
   }
 
   /**
@@ -165,6 +166,7 @@ export class PreparedStatement {
       await this.cursor?.close()
     } finally {
       this.session.sections.release(this.section)
+      this.session.openStatements.delete(this)
     }
   }
 

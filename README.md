@@ -74,7 +74,8 @@ any layer below it. Only the top layer is public.
 └──────────────────────────────────────────────────────────────┘
 Shared (layer 0, used by every layer, imports none of them):
   src/errors/   Db2Error and its subclasses (Db2ProtocolError, Db2ConnectionError,
-                Db2AuthenticationError, Db2ReplyError, Db2SqlError, EncodingError, ...)
+                Db2AuthenticationError, Db2ReplyError, Db2SqlError, Db2CancelledError,
+                EncodingError, ...)
   src/trace/    protocol trace logging
 ```
 
@@ -292,12 +293,28 @@ A `Session` is one authenticated DRDA conversation on one socket.
   deadlock or lock timeout) clear it and count in `endedUnitsOfWork`.
   `whenIdle()` resolves once the requests queued so far have finished.
   `session.registers` holds the special registers last set through the
-  driver, for a pool to restore. Reads open a unit of work without either, so it
+  driver, and `session.openStatements` the prepared statements and cursors
+  still open (they add and remove themselves), for a pool to restore and
+  close. Reads open a unit of work without either, so it
   says whether a rollback would lose changes, not whether locks are held.
   Statements read `autocommit` when they are called, so changing it affects
   later calls, not ones already queued.
-- **Cancellation**: query timeout and cancel via `INTRDBRQS` where the server
-  supports it, otherwise by closing the socket and failing the session.
+- **Cancellation** (`cancel.ts`, `interrupt.ts`): a request aborted after
+  it was sent (its `signal`, or `session.cancel()` for the one in flight) is
+  interrupted, not abandoned. The session opens a short-lived second
+  connection and sends `EXCSAT` + `INTRDBRQS` with the `RDBINTTKN` from
+  `ACCRDBRM` (no authentication; Db2 answers `CMDCMPRM`), and keeps reading
+  the original replies: the statement fails with SQLCODE -952 (SQLSTATE
+  57014), or completes if it finished first, and the session stays usable.
+  The next queued request waits until the interrupt is answered, so a late
+  interrupt cannot hit it (an interrupt with nothing running is ignored).
+  `cancel()` works from the moment the request starts being written.
+  Without a token or a connector (in-memory tests), when the interrupt
+  fails, or when the server takes longer than `session.cancelGrace` (10 s)
+  to confirm the interrupt, or again to send the replies after it, the read
+  is abandoned and the session fails. If the replies came but the interrupt
+  failed, the session fails after returning them, since the interrupt could
+  still reach the next request.
 
 ### 5. Statements (`src/statement/`)
 
@@ -418,7 +435,39 @@ await conn.close()
   (`PRCCNVRM`, `SYNTAXRM`, `RDBNACRM`, ...) stay `Db2ReplyError`; an `SQLERRRM`,
   `ABNUOWRM` or `CMMRQSRM` that carries a negative SQLCODE becomes
   `Db2SqlError` with `reply` set.
-- `Pool` is a thin layer over `Client` (idle timeout, max size, validation query).
+- Cancel and timeouts: `conn.cancel()` interrupts the statement running now
+  (queued ones are untouched); `{ signal }` and `{ timeout }` (ms from the
+  call, queue time included) on every statement method do the same for
+  that statement. Every cancel has `code: 'CANCELLED'`: a statement the
+  server interrupted is a `Db2SqlError` (SQLCODE -952); one still queued,
+  or given up on, is a `Db2CancelledError` (`timedOut`, `cause` is the abort
+  reason). Without interrupt support the connection is closed as well.
+- `createPool(connectOptions, { max, min, idleTimeout, acquireTimeout,
+  validateAfter })` (`client/pool.ts`, `client/pool-reset.ts`):
+  `acquire()`/`release(conn)`, `use(fn)`, `execute()`, `query()`,
+  `transaction()` (their `signal`/`timeout` cover the wait for a connection),
+  `stats`, `close()`. Each lease is a new `Connection` handle on a pooled
+  session; `release()` revokes it, so a late call from the old holder
+  throws instead of running in the next caller's session. Connections open
+  on demand up to `max` (nothing is opened ahead of time); idle ones beyond
+  `min` idle close after `idleTimeout`; one idle for `validateAfter` ms is
+  checked with an empty commit before it is handed out (no answer in 5 s
+  drops it). Callers already
+  waiting go first; when an open fails, its caller gets the error and the
+  next waiter gets a try of its own. `close()` rejects waiters
+  and resolves once idle connections and ones being opened or reset are
+  closed. Release resets the connection in the background (at most 30 s,
+  then it is dropped): it cancels the request in flight and waits for the
+  queued ones, closes the prepared
+  statements and cursors left open (dropping the connection if a section
+  is still in use), rolls back an
+  open unit of work, and restores autocommit, isolation and the special
+  registers the driver set (`session.registers`) to their state at connect;
+  a schema or path set without a connect-time value, a running
+  `transaction()`, or a failed reset closes it instead. Connections the
+  server drops are forgotten at once, and a waiter gets a replacement.
+  Registers changed with SQL text (`SET SCHEMA` via `execute`) are not
+  tracked.
 
 ### Beekeeper Studio fit
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Connection } from '../../../src/client/connection'
-import { Db2Error, Db2SqlError } from '../../../src/errors'
+import { Db2CancelledError, Db2Error, Db2SqlError } from '../../../src/errors'
 import { CP, readDdmObjects } from '../../../src/protocol/ddm'
 import { decodeDssFrames } from '../../../src/protocol/dss'
 import { Session, normalizeOptions } from '../../../src/session'
@@ -226,6 +226,21 @@ describe('Connection.transaction', () => {
   })
 })
 
+describe('Connection cancellation', () => {
+  it('reports a statement cancelled while queued as Db2CancelledError', async () => {
+    const { conn } = await connected([{ commands: [CP.EXCSQLIMM, CP.RDBCMM], replies: [] }])
+    void conn.execute('DELETE FROM T').catch(() => {})
+    const queued = await conn.execute('DELETE FROM T', { timeout: 10 }).catch((e) => e)
+    expect(queued).toBeInstanceOf(Db2CancelledError)
+    expect(queued).toMatchObject({ code: 'CANCELLED', timedOut: true })
+    const controller = new AbortController()
+    const aborted = conn.execute('DELETE FROM T', { signal: controller.signal }).catch((e) => e)
+    controller.abort(new Error('stop'))
+    expect(await aborted).toMatchObject({ code: 'CANCELLED', timedOut: false })
+    expect(conn.cancel()).toBe(true)
+  })
+})
+
 describe('Connection autocommit', () => {
   it('commits the open unit of work when autocommit is turned back on', async () => {
     const { server, conn } = await connected([statement(FIRST_ID), commitTrip(FIRST_ID + 1)])
@@ -240,6 +255,8 @@ describe('Connection autocommit', () => {
   it('validates its arguments', async () => {
     const { conn } = await connected([])
     await expect(conn.setAutocommit('yes' as never)).rejects.toThrow(TypeError)
+    await expect(conn.execute('DELETE FROM T', { timeout: -1 })).rejects.toThrow(RangeError)
+    await expect(conn.setSchema('X', { timeout: 0 })).rejects.toThrow(RangeError)
     expect(() => (conn.isolation = 'NC' as never)).toThrow(RangeError)
     await expect(conn.transaction('x' as never)).rejects.toThrow(TypeError)
     await expect(conn.transaction(async () => {}, { isolation: 'NC' as never })).rejects.toThrow(

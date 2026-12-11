@@ -2,8 +2,9 @@ import { Db2Error, Db2SqlError } from '../errors'
 import type { IsolationLevel, Session } from '../session'
 import { commit, execute, query, rollback } from '../statement'
 import type { ExecuteResult, QueryOptions, QueryResult } from '../statement'
-import type { ExecuteOptions } from './connection'
 import { executeArgs } from './arguments'
+import { cancellable } from './request-options'
+import type { ExecuteOptions } from './request-options'
 
 export interface TransactionOptions {
   /** Isolation for this transaction only; the connection's level is restored afterwards. */
@@ -40,21 +41,25 @@ export class Transaction {
   ): Promise<ExecuteResult> {
     return this.track(() => {
       const [values, options] = executeArgs(second, third)
-      return execute(this.session, sql, values, options)
+      return cancellable(options, (r) => execute(this.session, sql, values, r))
     })
   }
 
   /** Run an SQL statement in this transaction and read every row. */
-  query(sql: string, options?: QueryOptions): Promise<QueryResult>
-  query(sql: string, values: readonly unknown[], options?: QueryOptions): Promise<QueryResult>
+  query(sql: string, options?: QueryOptions & ExecuteOptions): Promise<QueryResult>
   query(
     sql: string,
-    second?: readonly unknown[] | QueryOptions,
-    third?: QueryOptions,
+    values: readonly unknown[],
+    options?: QueryOptions & ExecuteOptions,
+  ): Promise<QueryResult>
+  query(
+    sql: string,
+    second?: readonly unknown[] | (QueryOptions & ExecuteOptions),
+    third?: QueryOptions & ExecuteOptions,
   ): Promise<QueryResult> {
     return this.track(() => {
       const [values, options] = executeArgs(second, third)
-      return query(this.session, sql, values, options)
+      return cancellable(options, (r) => query(this.session, sql, values, { ...options, ...r }))
     })
   }
 
