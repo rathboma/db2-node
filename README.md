@@ -9,7 +9,9 @@ Electron apps such as [Beekeeper Studio](https://github.com/beekeeper-studio/bee
 
 > **Status:** early development. The driver connects and authenticates (plain,
 > TLS, clear-text or encrypted password) and runs statements without result
-> sets (`conn.execute()`); queries with rows come next. The work is tracked as GitHub issues: one parent issue per
+> sets (`conn.execute()`). The codecs for every column and parameter type are
+> done (SQLDARD, FD:OCA, row decoding, SQLDTA); the query API on top of them
+> comes next. The work is tracked as GitHub issues: one parent issue per
 > work area (labelled `epic`) with a sub-issue for each task. See [Roadmap](#roadmap).
 
 ## Contents
@@ -110,15 +112,24 @@ Pure functions over `Buffer`s with no I/O. This is where most of the unit tests 
   `commands.ts`, `replies.ts`, `objects.ts`, `params.ts`, `managers.ts`). Code
   points are used as `CP.EXCSAT`; `CODE_POINT_NAMES` is what the session passes to
   `registerCodePointNames()` for trace output.
-- **FD:OCA** (`protocol/fdoca/`): parses `QRYDSC`/`SQLDTA` descriptors (triplets,
-  GDA/RLO/late descriptors) into a row layout, then decodes `QRYDTA` rows and encodes
-  parameter rows against that layout.
+- **FD:OCA** (`protocol/fdoca/`): `parseRowDescriptor()` turns a `QRYDSC`
+  (NGDA `0x76 D0` triplets, `0x7F` continuations for more than 84 columns, RLO
+  `0x71` E0/F0) into a `RowLayout` of `FieldDescriptor`s; late MDD/SDA
+  descriptors are refused with `Db2ProtocolError`. `RowDecoder` decodes `QRYDTA`
+  (each row is a row SQLCA, then the `SQLDTAGRP` null indicator, then cells),
+  keeps a row cut across two blocks until the rest arrives, and fills LOB cells
+  from `EXTDTA` in column order. `encodeCell()` writes one parameter cell.
 - **SQL structures** (`protocol/sql/`): `SQLCARD` (sqlcode, sqlstate, tokens,
-  diagnostics), `SQLDARD` (column descriptors), `SQLDTA` (parameter data), `SQLSTT`.
-- **Types** (`types/`): one codec per Db2 type family (integer, float, decimal,
-  decfloat, char, graphic, binary, datetime, LOB, XML, boolean). Each handles both
-  byte orders, because the server's `TYPDEFNAM` (`QTDSQLX86` little-endian vs
-  `QTDSQL370` big-endian) decides how numerics are sent.
+  diagnostics), `SQLDARD` (`parseSqldard()`: column descriptors with names,
+  labels, UDT and base table/column), `SQLDTA` (`encodeSqldta()`: FDODSC + FDODTA
+  + `EXTDTA` objects for LOBs; the parameter types come from `DSCSQLSTT`, from
+  `typed()`, or from the JS value), `SQLSTT`.
+- **Types** (`types/`): one codec per Db2 type family (integer, float, packed and
+  zoned decimal, decfloat (DPD), datetime, binary) plus `options.ts` (how BIGINT,
+  DECIMAL and dates map to JS) and `parameter.ts` (`typed()`). Numerics take a
+  `littleEndian` flag, because the server's `TYPDEFNAM` (`QTDSQLX86` little-endian
+  vs `QTDSQL370` big-endian) decides how integers and floats are sent; decimals,
+  DECFLOAT and length prefixes are always big-endian.
 - **Encoding** (`encoding/`): CCSID registry mapping CCSIDs to codecs. Node has
   UTF-8/UTF-16/latin1 built in; EBCDIC (CCSID 37, 500, 1047) is implemented as
   lookup tables because DDM character parameters (`EXTNAM`, `SRVNAM`, `RDBNAM`,
@@ -367,20 +378,52 @@ AES_ONLY`) is not implemented yet.
 | Db2 type | Wire form | JS default |
 | --- | --- | --- |
 | SMALLINT, INTEGER | 2/4-byte int | `number` |
-| BIGINT | 8-byte int | `string` (opt. `bigint`) |
+| BIGINT | 8-byte int | `string` (`bigint: 'bigint' \| 'number'`) |
 | REAL, DOUBLE | IEEE 754 | `number` |
-| DECIMAL, NUMERIC | packed decimal | `string` |
-| DECFLOAT(16/34) | IEEE 754 decimal | `string` |
-| CHAR, VARCHAR, LONG VARCHAR | SBCS/mixed in server CCSID | `string` |
-| GRAPHIC, VARGRAPHIC | DBCS (usually UTF-16) | `string` |
+| DECIMAL, NUMERIC | packed decimal | `string` (`decimal: 'number'`) |
+| DECFLOAT(16/34) | IEEE 754 decimal (DPD) | `string`, e.g. `'1.5E-100'`, `'NaN'`, `'-Infinity'` |
+| CHAR, VARCHAR, LONG VARCHAR | SBCS/mixed in the column's CCSID | `string` |
+| GRAPHIC, VARGRAPHIC | DBCS (UTF-16 in Unicode databases) | `string` |
 | BINARY, VARBINARY, CHAR FOR BIT DATA | bytes | `Buffer` |
-| DATE, TIME, TIMESTAMP | character | `string` (opt. `Date`) |
-| BLOB, CLOB, DBCLOB | inline, EXTDTA or locator | `Buffer` / `string` / stream |
-| XML | XML string or binary | `string` |
-| BOOLEAN | 1 byte | `boolean` |
+| DATE | `yyyy-mm-dd` | `string` (`dates: 'date'` gives a local `Date`) |
+| TIME | `hh.mm.ss` on the wire | `string` `'hh:mm:ss'` (or `Date`) |
+| TIMESTAMP(0-12) | `yyyy-mm-dd-hh.mm.ss.ffffff` | `string` `'yyyy-mm-dd hh:mm:ss.ffffff'` (or `Date`, ms precision) |
+| BLOB, CLOB, DBCLOB, XML | `EXTDTA` after the row | `Buffer` / `string`, read whole |
+| BOOLEAN | SMALLINT at SQLAM 10 | `number` `0`/`1` |
 
-Every type gets nullable and non-null variants, both byte orders, and round-trip
-tests against a real server.
+`TypeOptions` (`bigint`, `decimal`, `dates`) picks the alternatives. Parameters
+are typed from the statement's input descriptor when the server sends one;
+otherwise from the value (`number` as INTEGER/DOUBLE, `bigint` as BIGINT,
+`string` as VARCHAR or CLOB past 32 KB, `Buffer` as VARBINARY or BLOB, `Date`
+as TIMESTAMP, `boolean` as 0/1). `typed('DECIMAL', '1.50', { precision: 9,
+scale: 2 })` forces a type. DECIMAL parameters truncate extra fraction digits
+like Db2's CAST does; out-of-range values throw `RangeError`.
+
+Facts from Db2 11.5 (SQLAM 10) that the codecs rely on:
+
+- Even DRDA type codes are NOT NULL, odd ones nullable (a 1-byte indicator,
+  `0x00` present, `0xFF` null, before the cell).
+- LOB and XML columns are described with length `0x8009`: the row holds `0x02`
+  plus an 8-byte length (all `ff` when unknown), and the data follows as one
+  `EXTDTA` per non-empty value, with its own null indicator when nullable. Any
+  LOB column makes the server send one row per `CNTQRY` (`FIXROWPRC`). Parameter
+  LOBs must use the same form, with a `0x00` indicator in each `EXTDTA`.
+- Queries end with `ENDQRYRM`; Db2 does not send an SQLCA-100 row to this driver
+  (it does to IBM's CLP).
+- `SQLDARD` at `TYPSQLDA` 4/5 (extended): SQLDHGRP has three extra VCs after the
+  six shorts; each column is precision, scale, 8-byte length, type, CCSID and
+  8 more bytes, then SQLDOPTGRP (name, label, comment), SQLUDTGRP and SQLDXGRP
+  (base table, schema and column), each ending in an extra VC pair. Names are in
+  the mixed (`_m`) slot. TIMESTAMP scale comes from the length.
+- `PRPSQLSTT` of a statement without result columns, and `DSCSQLSTT` without
+  parameter markers, answer `SQLCARD` instead of `SQLDARD`.
+- Db2 rejects subnormal REAL/DOUBLE values (SQL0302) and stores `-0` as `0`.
+
+LOBs are buffered whole today: a value must fit in one DSS chain (256 MiB, see
+`maxFrameBytes`). Streaming and LOB locators are later work.
+
+Every type has nullable and non-null variants and round-trip tests against a real
+server (`types-seed.test.ts`, `types-roundtrip.test.ts`).
 
 ## Development
 
@@ -479,6 +522,10 @@ server in Docker using [Testcontainers](https://node.testcontainers.org/):
 the client is IBM's CLP inside the container, so the fixtures show what IBM's own
 driver sends; the driver's transport can use the same proxy later. Unit tests
 check every recorded fixture is well formed and scrubbed.
+`test/integration/recorder/record-driver.test.ts` records the same way with this
+driver as the client (`driver-*.hex`: every seeded type, rows split across
+blocks, 100 columns, every parameter type), because IBM's CLP asks for a private
+SQLDA format and its fixtures do not show what this driver gets.
 
 ### Running integration tests locally
 
