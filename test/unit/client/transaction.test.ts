@@ -240,6 +240,8 @@ describe('Connection autocommit', () => {
   it('validates its arguments', async () => {
     const { conn } = await connected([])
     await expect(conn.setAutocommit('yes' as never)).rejects.toThrow(TypeError)
+    await expect(conn.execute('DELETE FROM T', { timeout: -1 })).rejects.toThrow(RangeError)
+    await expect(conn.setSchema('X', { timeout: 0 })).rejects.toThrow(RangeError)
     expect(() => (conn.isolation = 'NC' as never)).toThrow(RangeError)
     await expect(conn.transaction('x' as never)).rejects.toThrow(TypeError)
     await expect(conn.transaction(async () => {}, { isolation: 'NC' as never })).rejects.toThrow(

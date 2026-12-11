@@ -275,8 +275,18 @@ A `Session` is one authenticated DRDA conversation on one socket.
   says whether a rollback would lose changes, not whether locks are held.
   Statements read `autocommit` when they are called, so changing it affects
   later calls, not ones already queued.
-- **Cancellation**: query timeout and cancel via `INTRDBRQS` where the server
-  supports it, otherwise by closing the socket and failing the session.
+- **Cancellation** (`cancel.ts`, `interrupt.ts`): a request aborted after
+  it was sent (its `signal`, or `session.cancel()` for the one in flight) is
+  interrupted, not abandoned. The session opens a short-lived second
+  connection and sends `EXCSAT` + `INTRDBRQS` with the `RDBINTTKN` from
+  `ACCRDBRM` (no authentication; Db2 answers `CMDCMPRM`), and keeps reading
+  the original replies: the statement fails with SQLCODE -952 (SQLSTATE
+  57014), or completes if it finished first, and the session stays usable.
+  The next queued request waits until the interrupt is answered, so a late
+  interrupt cannot hit it (an interrupt with nothing running is ignored).
+  Without a token or a connector (in-memory tests), when the interrupt
+  fails, or when nothing ends within `session.cancelGrace` (10 s), the read
+  is abandoned and the session fails, as before.
 
 ### 5. Statements (`src/statement/`)
 
@@ -361,7 +371,25 @@ await conn.close()
   (`PRCCNVRM`, `SYNTAXRM`, `RDBNACRM`, ...) stay `Db2ReplyError`; an `SQLERRRM`,
   `ABNUOWRM` or `CMMRQSRM` that carries a negative SQLCODE becomes
   `Db2SqlError` with `reply` set.
-- `Pool` is a thin layer over `Client` (idle timeout, max size, validation query).
+- Cancel and timeouts: `conn.cancel()` interrupts the statement running now
+  (queued ones are untouched); `{ signal }` and `{ timeout }` (ms from the
+  call, queue time included) on every statement method do the same for
+  that statement. A cancelled statement fails with `Db2SqlError` code
+  `CANCELLED`; one still queued rejects with the signal's reason.
+- `createPool(connectOptions, { max, min, idleTimeout, acquireTimeout,
+  validateAfter })` (`client/pool.ts`, `client/pool-reset.ts`):
+  `acquire()`/`release(conn)`, `use(fn)`, `execute()`, `transaction()`,
+  `stats`, `close()`. Connections open on demand up to `max`; idle ones
+  above `min` close after `idleTimeout`; one idle for `validateAfter` ms is
+  checked with an empty commit before it is handed out. Release resets the
+  connection in the background: it waits for its requests, rolls back an
+  open unit of work, and restores autocommit, isolation and the special
+  registers the driver set (`session.registers`) to their state at connect;
+  a schema or path set without a connect-time value, a running
+  `transaction()`, or a failed reset closes it instead. Connections the
+  server drops are forgotten at once, and a waiter gets a replacement.
+  Registers changed with SQL text (`SET SCHEMA` via `execute`) are not
+  tracked.
 
 ### Beekeeper Studio fit
 

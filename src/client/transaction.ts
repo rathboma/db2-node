@@ -2,6 +2,7 @@ import { Db2Error, Db2SqlError } from '../errors'
 import type { IsolationLevel, Session } from '../session'
 import { commit, executeImmediate, rollback } from '../statement'
 import type { ExecuteResult } from '../statement'
+import { requestOptions } from './connection'
 import type { ExecuteOptions } from './connection'
 
 export interface TransactionOptions {
@@ -31,12 +32,14 @@ export class Transaction {
 
   /** Run an SQL statement that returns no rows, in this transaction. */
   execute(sql: string, options: ExecuteOptions = {}): Promise<ExecuteResult> {
+    let request: ReturnType<typeof requestOptions>
     try {
       this.checkUsable()
+      request = requestOptions(options)
     } catch (err) {
       return Promise.reject(err)
     }
-    const running = executeImmediate(this.session, sql, options).catch((err: unknown) => {
+    const running = executeImmediate(this.session, sql, request).catch((err: unknown) => {
       if (err instanceof Db2SqlError && err.sqlstate.startsWith('40')) this.serverRollback ??= err
       throw err
     })

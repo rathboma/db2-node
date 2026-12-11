@@ -1,9 +1,12 @@
 import { Db2ConnectionError, Db2Error } from '../errors'
-import { buildRequestChain, collectReplies, DssType } from '../protocol/dss'
+import { buildRequestChain, DssType } from '../protocol/dss'
 import type { ChainEntry, ReplyCollector } from '../protocol/dss'
 import type { DdmObject } from '../protocol/ddm'
 import type { Transport } from '../transport'
 import { handshake } from './handshake'
+import { readCancellable } from './cancel'
+import { sendInterrupt } from './interrupt'
+import type { Connector } from './interrupt'
 import { replyGroups } from './replies'
 import type { ClientInfo, NormalizedOptions } from './options'
 import type { ServerProfile } from './server-profile'
@@ -24,8 +27,11 @@ export type SessionState = 'connecting' | 'ready' | 'busy' | 'closed' | 'failed'
 export interface RequestOptions {
   /**
    * Abort the request. Aborting while it waits in the queue rejects it at
-   * once; aborting after it was sent fails the session, because the reply can
-   * no longer be matched.
+   * once. Aborting after it was sent asks the server to interrupt it
+   * (INTRDBRQS) and still reads its replies, so the session stays usable;
+   * the command then reports what the server did (usually SQLCODE -952).
+   * Without interrupt support, or if the server does not answer within
+   * `cancelGrace`, the session fails instead.
    */
   signal?: AbortSignal
 }
@@ -43,6 +49,7 @@ export interface SessionRegisters {
 }
 
 const MAX_CORRELATION_ID = 0xffff
+const DEFAULT_CANCEL_GRACE = 10_000
 const DEFAULT_CLOSE_TIMEOUT = 30_000
 
 /**
@@ -70,6 +77,14 @@ export class Session {
    * SQL text are not tracked.
    */
   readonly registers: SessionRegisters = {}
+  /**
+   * After a cancel, how long (ms) to wait for the interrupted request's
+   * replies before dropping the connection. Default 10000.
+   */
+  cancelGrace = DEFAULT_CANCEL_GRACE
+  private interruptServer: ((signal: AbortSignal) => Promise<void>) | undefined
+  /** Aborts the request in flight, for cancel(). */
+  private inFlight: AbortController | undefined
 
   private constructor(private readonly transport: Transport) {
     // A server that drops an idle connection fails the session right away.
@@ -82,7 +97,11 @@ export class Session {
    * Run the connect handshake on an open transport. On failure the
    * transport is destroyed and the error is thrown.
    */
-  static async open(transport: Transport, options: NormalizedOptions): Promise<Session> {
+  static async open(
+    transport: Transport,
+    options: NormalizedOptions,
+    connector?: Connector,
+  ): Promise<Session> {
     const session = new Session(transport)
     const timeout =
       options.connectTimeout > 0 ? AbortSignal.timeout(options.connectTimeout) : undefined
@@ -103,6 +122,11 @@ export class Session {
       const error = new Db2ConnectionError('CLOSED_BY_SERVER', 'server closed the connection')
       session.fail(error)
       throw error
+    }
+    if (connector) {
+      const { applicationName } = options
+      session.interruptServer = (signal) =>
+        sendInterrupt(connector, session.server, { applicationName }, signal)
     }
     session.autocommit = options.autocommit
     session.isolation = options.isolation
@@ -193,6 +217,16 @@ export class Session {
     return result
   }
 
+  /**
+   * Interrupt the request in flight, if any, as if its signal had aborted.
+   * Queued requests are not touched. Returns false when nothing was running.
+   */
+  cancel(reason: Error = new Db2Error('the request was cancelled')): boolean {
+    if (!this.inFlight || this.stateValue !== 'ready') return false
+    this.inFlight.abort(reason)
+    return true
+  }
+
   /** Resolves once every request queued so far has finished, whatever its outcome. */
   whenIdle(): Promise<void> {
     return this.tail.then(() => {})
@@ -262,16 +296,33 @@ export class Session {
         // Requests can hold credentials (SECCHK): don't leave them in memory.
         chain.bytes.fill(0)
       }
-      const collector = await collectReplies(
-        () => this.transport.readFrame({ signal }),
-        chain.expectedReplies,
-      )
+      const collector = await this.collect(chain.expectedReplies, signal)
       this.transaction.observe(collector)
       return { chain, collector }
     } catch (err) {
       // The position in the reply stream is unknown: the conversation is over.
       this.fail(err instanceof Error ? err : new Db2Error(String(err)))
       throw err
+    }
+  }
+
+  /**
+   * Read a request's replies; an abort (the caller's signal or cancel())
+   * interrupts the request on the server. See readCancellable().
+   */
+  private async collect(expected: readonly number[], signal?: AbortSignal) {
+    const local = new AbortController()
+    this.inFlight = local
+    try {
+      return await readCancellable({
+        readFrame: (giveUp) => this.transport.readFrame({ signal: giveUp }),
+        expected,
+        signal: signal ? AbortSignal.any([signal, local.signal]) : local.signal,
+        interrupt: this.stateValue === 'ready' ? this.interruptServer : undefined,
+        grace: this.cancelGrace,
+      })
+    } finally {
+      if (this.inFlight === local) this.inFlight = undefined
     }
   }
 

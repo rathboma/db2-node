@@ -154,7 +154,8 @@ async function exchangeAttributes(
   return { attrs, codec, secmec, keys, accepted }
 }
 
-function excsatRequest(options: NormalizedOptions): ExcsatRequest {
+/** The EXCSAT the driver sends; INTRDBRQS connections send it too. */
+export function excsatRequest(options: Pick<NormalizedOptions, 'applicationName'>): ExcsatRequest {
   return {
     extnam: options.applicationName,
     srvnam: os.hostname().slice(0, 255) || 'localhost',

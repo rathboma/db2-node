@@ -12,14 +12,19 @@ import { Session } from './session'
 export async function openSession(options: ConnectOptions): Promise<Session> {
   const opts = normalizeOptions(options)
   registerCodePointNames(CODE_POINT_NAMES)
-  const transport = await connectSocket({
+  const target = {
     host: opts.host,
     port: opts.port,
     ssl: opts.ssl === false ? false : opts.ssl,
     connectTimeout: opts.connectTimeout,
+    trace: opts.trace,
+  }
+  const transport = await connectSocket({
+    ...target,
     signal: opts.signal,
     keepAlive: opts.keepAlive,
-    trace: opts.trace,
   })
-  return Session.open(transport, opts)
+  // INTRDBRQS goes on a short-lived connection of its own.
+  const connector = (signal: AbortSignal) => connectSocket({ ...target, signal, keepAlive: false })
+  return Session.open(transport, opts, connector)
 }

@@ -9,15 +9,38 @@ import type { Transaction, TransactionOptions } from './transaction'
 
 export interface ExecuteOptions {
   /**
-   * Abort the statement. While it waits for an earlier one this just rejects;
-   * once it was sent, aborting closes the connection, because the reply
-   * can no longer be matched (cancellation without that comes later).
+   * Cancel the statement. While it waits for an earlier one this just
+   * rejects with the signal's reason. Once sent, the server is asked to
+   * interrupt it and the statement fails with Db2SqlError code `CANCELLED`
+   * (SQLCODE -952), or completes if it finished first; the connection stays
+   * usable. If the server cannot be interrupted, the connection is closed.
    */
   signal?: AbortSignal
+  /** Cancel the statement after this many ms, counted from the call (queue time included). */
+  timeout?: number
+}
+
+/** ExecuteOptions as the session takes them: the timeout folded into the signal. */
+export function requestOptions(options: ExecuteOptions): { signal?: AbortSignal } {
+  const { signal, timeout } = options
+  if (timeout === undefined) return { signal }
+  if (typeof timeout !== 'number' || !(timeout > 0) || !Number.isFinite(timeout)) {
+    throw new RangeError('timeout must be a positive number of milliseconds')
+  }
+  const timer = AbortSignal.timeout(timeout)
+  return { signal: signal ? AbortSignal.any([signal, timer]) : timer }
 }
 
 /** Each connection's session, for the layers above; not part of the public API. */
 const sessions = new WeakMap<Connection, Session>()
+
+/** Connections with a transaction() running; internal, for the pool. */
+const inTransaction = new WeakSet<Connection>()
+
+/** True while `connection.transaction()` runs. Internal: not exported from the package. */
+export function transactionRunning(connection: Connection): boolean {
+  return inTransaction.has(connection)
+}
 
 /** The session behind a connection. Internal: not exported from the package. */
 export function sessionOf(connection: Connection): Session {
@@ -28,9 +51,6 @@ export function sessionOf(connection: Connection): Session {
 
 /** An open connection to a Db2 database. */
 export class Connection {
-  /** True while transaction() runs. */
-  #inTransaction = false
-
   private constructor() {}
 
   /** @internal Wraps an open session; use connect(). */
@@ -50,8 +70,8 @@ export class Connection {
    * SET, ...) and commit it. Resolves with the number of rows changed and
    * any warnings; rejects with Db2SqlError if the statement fails.
    */
-  execute(sql: string, options: ExecuteOptions = {}): Promise<ExecuteResult> {
-    return executeImmediate(sessionOf(this), sql, options)
+  async execute(sql: string, options: ExecuteOptions = {}): Promise<ExecuteResult> {
+    return await executeImmediate(sessionOf(this), sql, requestOptions(options))
   }
 
   /**
@@ -74,7 +94,7 @@ export class Connection {
     const session = sessionOf(this)
     if (on === session.autocommit) return
     session.autocommit = on
-    if (on) await commit(session, options)
+    if (on) await commit(session, requestOptions(options))
   }
 
   /**
@@ -94,13 +114,13 @@ export class Connection {
   /** Commit the open unit of work (with autocommit off). */
   async commit(options: ExecuteOptions = {}): Promise<void> {
     this.checkNoTransaction('commit')
-    return await commit(sessionOf(this), options)
+    return await commit(sessionOf(this), requestOptions(options))
   }
 
   /** Roll back the open unit of work (with autocommit off). */
   async rollback(options: ExecuteOptions = {}): Promise<void> {
     this.checkNoTransaction('roll back')
-    return await rollback(sessionOf(this), options)
+    return await rollback(sessionOf(this), requestOptions(options))
   }
 
   /**
@@ -117,29 +137,39 @@ export class Connection {
     if (typeof fn !== 'function') throw new TypeError('transaction() needs a function')
     if (options.isolation !== undefined) checkIsolation(options.isolation)
     this.checkNoTransaction('start a transaction')
-    this.#inTransaction = true
+    inTransaction.add(this)
     try {
       return await runTransaction(sessionOf(this), fn, options)
     } finally {
-      this.#inTransaction = false
+      inTransaction.delete(this)
     }
   }
 
   /** Set the default schema for unqualified names, exactly as stored (case-sensitive). */
-  setSchema(schema: string, options: ExecuteOptions = {}): Promise<void> {
-    return setSpecialRegisters(sessionOf(this), { schema }, options)
+  async setSchema(schema: string, options: ExecuteOptions = {}): Promise<void> {
+    return await setSpecialRegisters(sessionOf(this), { schema }, requestOptions(options))
   }
 
   /** Set the schemas searched for unqualified functions, types and procedures. */
-  setPath(path: readonly string[], options: ExecuteOptions = {}): Promise<void> {
-    return setSpecialRegisters(sessionOf(this), { path }, options)
+  async setPath(path: readonly string[], options: ExecuteOptions = {}): Promise<void> {
+    return await setSpecialRegisters(sessionOf(this), { path }, requestOptions(options))
   }
 
   /** Set client information shown in monitoring; unset fields keep their value. */
   async setClientInfo(clientInfo: ClientInfo, options: ExecuteOptions = {}): Promise<void> {
     if (clientInfo === null || typeof clientInfo !== 'object')
       throw new TypeError('clientInfo must be an object')
-    return await setSpecialRegisters(sessionOf(this), { clientInfo }, options)
+    return await setSpecialRegisters(sessionOf(this), { clientInfo }, requestOptions(options))
+  }
+
+  /**
+   * Cancel the statement running now, if any (statements waiting behind it
+   * are not touched): the server interrupts it and it fails with
+   * Db2SqlError code `CANCELLED`. Returns false when nothing was running.
+   * Where the server cannot interrupt, the connection is closed instead.
+   */
+  cancel(): boolean {
+    return sessionOf(this).cancel()
   }
 
   /** True once the connection is closed or has failed. */
@@ -159,7 +189,8 @@ export class Connection {
   }
 
   private checkNoTransaction(action: string) {
-    if (this.#inTransaction) throw new Db2Error(`cannot ${action} while a transaction() is running`)
+    if (inTransaction.has(this))
+      throw new Db2Error(`cannot ${action} while a transaction() is running`)
   }
 }
 
