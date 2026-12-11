@@ -43,13 +43,13 @@ Other folders:
 
 ## Code rules
 
-- **Files:** aim for under 300 lines, hard limit 500 (ESLint warns at 300, fails at 501; blank lines and comments don't count). Split by responsibility before it gets there.
-- **Functions:** aim for under 50 lines (lint warns at 50, fails at 100).
+- **Files:** aim for under 300 lines, hard limit 500 (ESLint warns past 300, fails past 500; blank lines and comments don't count). Split by responsibility before it gets there.
+- **Functions:** aim for under 50 lines (lint warns past 50, fails past 100).
 - **Tests** mirror `src/` and may go to 800 lines.
 - **Generated files** are named `*.generated.ts` and skip the line limits.
 - **One concept per file:** one DDM command per file in `protocol/commands/`, one type family per file in `types/`.
 - **Codecs never do I/O.**
-- **No runtime dependencies** without discussion. TypeScript `strict`, no `any` in `src/` except at commented protocol boundaries.
+- **No runtime dependencies** without discussion. TypeScript `strict`, no `any` in `src/` without a comment saying why.
 - **Cite the spec** where code implements a protocol rule, e.g. `// DDM: EXCSAT (X'1041')`.
 
 ## Testing
@@ -65,6 +65,8 @@ DB2_TEST_URL=db2://db2inst1:password@host:50000/TESTDB pnpm test:integration  # 
 DB2_TEST_IMAGE=ibmcom/db2:11.5.8.0 pnpm test:integration                     # another image
 ```
 
+`DB2_TEST_URL` servers aren't seeded, and suites that need IBM's `db2` command line are skipped. Add `?tlsPort=50001&tlsCa=/path/ca.pem` to run the TLS tests (otherwise they're skipped), and set `DB2_TEST_URL_ENCRYPT` for the encrypt profile.
+
 The image is amd64 only. On Apple Silicon, use Rosetta in Docker or point `DB2_TEST_URL` at a remote server.
 
 **Emulator tests** (`pnpm test:emulator`) run against [db2-ibm-zos-dev-emulator](https://github.com/rathboma/db2-ibm-zos-dev-emulator), a DRDA server in Node that answers like Db2 for z/OS and IBM i. No Docker needed. It's a dev dependency pinned to a commit.
@@ -76,9 +78,9 @@ DB2_REMOTE='HOSTNAME=pub400.com;PORT=446;DATABASE=PUB400;UID=me;PWD=...' \
 DB2_REMOTE_SCHEMA=MYLIB pnpm test:remote
 ```
 
-**Recording fixtures:** `pnpm fixtures:record` runs scenarios through a recording proxy and rewrites `test/fixtures/recorded/`, with passwords masked.
+**Recording fixtures:** `pnpm fixtures:record` starts the Docker container, runs scenarios through a recording proxy and rewrites `test/fixtures/recorded/`, with passwords masked.
 
-**CI** runs lint, typecheck, unit and emulator tests on every push, and integration tests on pull requests and `main`.
+**CI** runs lint, typecheck, unit tests, emulator tests, the build, smoke tests, the API docs build and integration tests on pull requests and pushes to `main`.
 
 ## Protocol tracing
 
@@ -90,6 +92,8 @@ Pushing a `v*` tag publishes to npm from CI (`.github/workflows/release.yml`):
 
 1. Move the `Unreleased` notes in `CHANGELOG.md` under a `## x.y.z` heading and commit.
 2. `npm version x.y.z`, then `git push --follow-tags`.
+
+The workflow checks the tag matches `package.json` and the changelog has the section (`scripts/release-check.mjs`), runs the checks, then publishes with provenance. Prerelease versions (`0.2.0-beta.1`) go under the `next` dist-tag.
 
 Publishing needs npm trusted publishing or an `NPM_TOKEN` secret.
 

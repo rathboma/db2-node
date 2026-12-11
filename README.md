@@ -10,8 +10,8 @@ It talks to Db2 directly over the network using DRDA, the same protocol IBM's ow
 
 - Pure TypeScript, no runtime dependencies beyond Node itself
 - Db2 for Linux, UNIX and Windows (LUW), plus Db2 for z/OS and Db2 for IBM i
-- TLS, and encrypted logins (AES or DES) without TLS
-- Every Db2 data type, including DECFLOAT, XML and LOBs
+- TLS, and encrypted password logins (AES or DES)
+- Every Db2 LUW data type, including DECFLOAT, XML and LOBs
 - Parameters with `?` markers, and prepared statements
 - Cursors and Node streams for big result sets, with backpressure
 - Stream LOBs in and out without holding them in memory
@@ -22,7 +22,7 @@ It talks to Db2 directly over the network using DRDA, the same protocol IBM's ow
 - Connection pool
 - Rich column metadata (types, lengths, nullability, base table) for GUIs
 - Typed errors with SQLCODE, SQLSTATE and a simple error category
-- Works in Electron's main and utility processes, bundles with esbuild and Vite
+- No native code, so it bundles into Electron apps with esbuild or Vite
 - ESM and CommonJS, with TypeScript types
 
 ## Install
@@ -76,12 +76,12 @@ const conn = await connect({
   port: 50001,
   database: 'SAMPLE',
   user: 'app',
-  password: process.env.DB2_PASSWORD,
+  password: process.env.DB2_PASSWORD!,
   ssl: { ca: readFileSync('db2-ca.pem') },
 })
 ```
 
-Without TLS, the driver encrypts the password with AES (or DES on older servers) when the server allows it.
+Without TLS, the driver encrypts the password with AES (or DES) if the server accepts encrypted logins. Db2's default setting (`AUTHENTICATION=SERVER`) doesn't, and then the password is sent in clear text, just like IBM's own drivers do. Use TLS, or set `securityMechanism: 'EUSRIDPWD'` to refuse a clear-text login.
 
 ### Streaming big results
 
@@ -131,7 +131,7 @@ stopButton.onclick = () => controller.abort()
 await conn.query('SELECT * FROM app.huge_report', [], { signal: controller.signal })
 ```
 
-A cancelled query fails with `code: 'CANCELLED'`. The server stops the statement and the connection stays usable. `conn.cancel()` cancels whatever is running right now.
+A cancelled query fails with `code: 'CANCELLED'`. On Db2 LUW the server stops the statement and the connection stays usable (on z/OS the connection is closed). `conn.cancel()` cancels whatever is running right now.
 
 ### Errors
 
@@ -187,8 +187,8 @@ The `ibm_db` column comes from its [README](https://github.com/ibmdb/node-ibm_db
 
 ## How it's tested
 
-- **Db2 LUW:** integration tests run against real Db2 11.5 in Docker on every pull request, including TLS and encrypted login.
-- **Db2 for z/OS and IBM i:** there is no Docker image for these, so we test against [our open source Db2 for z/OS emulator](https://github.com/rathboma/db2-ibm-zos-dev-emulator), a DRDA server that answers the way Db2 for z/OS and IBM i do (EBCDIC, big-endian numbers, hexadecimal floats). It runs in CI on every push. We haven't run against a real z/OS or IBM i server yet. If you have one and can help, please open an issue.
+- **Db2 LUW:** integration tests run against real Db2 11.5 in Docker in CI, including TLS and encrypted login.
+- **Db2 for z/OS and IBM i:** there is no Docker image for these, so we test against [our open source Db2 for z/OS emulator](https://github.com/rathboma/db2-ibm-zos-dev-emulator), a DRDA server that answers the way Db2 for z/OS and IBM i do (EBCDIC, big-endian numbers, hexadecimal floats). It runs in CI too. We haven't run against a real z/OS or IBM i server yet. If you have one and can help, please open an issue.
 - **Unit tests** use byte-level fixtures recorded from a real Db2 server.
 
 ## Limitations
