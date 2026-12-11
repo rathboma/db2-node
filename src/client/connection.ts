@@ -2,11 +2,18 @@ import { readFile } from 'node:fs/promises'
 import { Db2ConnectionError } from '../errors'
 import { openSession, parseConnectionString } from '../session'
 import type { ConnectOptions, ServerProfile, Session } from '../session'
+import { executeImmediate } from '../statement'
+import type { ExecuteResult } from '../statement'
 
-/**
- * An open connection to a Db2 database. Running SQL arrives with the
- * statement layer; for now a connection can report the server and close.
- */
+export interface ExecuteOptions {
+  /**
+   * Abort the statement. While it waits for an earlier one this just rejects;
+   * once it was sent, aborting closes the connection, because the reply
+   * can no longer be matched (cancellation without that comes later).
+   */
+  signal?: AbortSignal
+}
+
 /** Each connection's session, for the layers above; not part of the public API. */
 const sessions = new WeakMap<Connection, Session>()
 
@@ -17,6 +24,7 @@ export function sessionOf(connection: Connection): Session {
   return session
 }
 
+/** An open connection to a Db2 database. */
 export class Connection {
   private constructor() {}
 
@@ -30,6 +38,15 @@ export class Connection {
   /** What the server said about itself while connecting: product, version, CCSIDs. */
   get server(): ServerProfile {
     return sessionOf(this).server
+  }
+
+  /**
+   * Run an SQL statement that returns no rows (DDL, INSERT, UPDATE, DELETE,
+   * SET, ...) and commit it. Resolves with the number of rows changed and
+   * any warnings; rejects with Db2SqlError if the statement fails.
+   */
+  execute(sql: string, options: ExecuteOptions = {}): Promise<ExecuteResult> {
+    return executeImmediate(sessionOf(this), sql, options)
   }
 
   /** True once the connection is closed or has failed. */

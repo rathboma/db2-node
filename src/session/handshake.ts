@@ -106,7 +106,7 @@ export async function handshake(
     codec: getCodec(TYPDEFOVR.sbc),
   })
   const accrdbReply = parseAccrdbrm(expectReply(accrdbReplies!, CP.ACCRDBRM, accessCtx), codec)
-  return buildServerProfile(attrs, accrdbReply, codec.ccsid)
+  return buildServerProfile(attrs, accrdbReply, codec.ccsid, options.database)
 }
 
 /** The outcome of EXCSAT and ACCSEC: server attributes and an agreed mechanism. */

@@ -1,5 +1,6 @@
 import { Db2ProtocolError } from '../../errors'
 import type { Codec } from '../../encoding'
+import { SqlFieldReader } from './field-reader'
 
 /**
  * The SQL communications area from an SQLCARD reply object (DRDA C114,
@@ -18,6 +19,19 @@ export interface SqlCa {
   rdbName: string
   /** Message tokens (SQLERRMC) that fill the placeholders of the SQLCODE's message. */
   tokens: string[]
+  /** The statement diagnostics (SQLDIAGSTT), when the server sent them. */
+  diagnostics?: SqlDiagnostics
+}
+
+/**
+ * DRDA SQLDIAGSTT: statement-level diagnostics. Db2 only sends them when the
+ * client asks for diagnostics (DIAGLVL), which the driver does not yet do.
+ */
+export interface SqlDiagnostics {
+  functionCode: number
+  costEstimate: number
+  lastRow: number
+  rowCount: bigint
 }
 
 export interface SqlcardOptions {
@@ -25,41 +39,101 @@ export interface SqlcardOptions {
   littleEndian: boolean
   /** Codec for the character fields (the single-byte CCSID from TYPDEFOVR). */
   codec: Codec
+  /** Codec for mixed-byte fields (SQLERRMSG_m); defaults to `codec`. */
+  mixedCodec?: Codec
 }
 
 /** Db2 separates SQLERRMC message tokens with X'FF'. */
 const TOKEN_SEPARATOR = 0xff
+/** FD:OCA null indicator of a nullable group. */
 const NULL_GROUP = 0xff
+/** SQLDIAGSTT after its null indicator: 7 I4, 3 I8 and 8 FCS(1) fields. */
+const SQLDIAGSTT_LENGTH = 7 * 4 + 3 * 8 + 8
 
 /**
  * Parse SQLCARD data. Returns undefined when the SQLCA group is null, which
- * means the statement succeeded with nothing to report. The diagnostics
- * group (SQLDIAGGRP) after the SQLCA is not parsed.
+ * means the statement succeeded with nothing to report.
  */
 export function parseSqlcard(data: Uint8Array, options: SqlcardOptions): SqlCa | undefined {
-  const r = new FieldReader(data, options)
-  if (r.u8() === NULL_GROUP) return undefined
-  const sqlcode = r.i32()
-  const sqlstate = r.chars(5)
-  const sqlerrproc = r.chars(8).trimEnd()
+  const { sqlca, end } = readSqlcaGroup(data, 0, options)
+  if (end !== data.length) {
+    throw new Db2ProtocolError(`SQLCARD has ${data.length - end} bytes after the SQLCA`, {
+      offset: end,
+    })
+  }
+  return sqlca
+}
+
+/**
+ * Read an SQLCAGRP (with its SQLCAXGRP and SQLDIAGGRP) at `offset`: the form
+ * it takes inside SQLCARD, SQLDARD and every QRYDTA row. `end` is the offset
+ * just past it.
+ */
+export function readSqlcaGroup(
+  data: Uint8Array,
+  offset: number,
+  options: SqlcardOptions,
+): { sqlca: SqlCa | undefined; end: number } {
+  const r = new SqlFieldReader(data, offset, options)
+  if (r.u8() === NULL_GROUP) return { sqlca: undefined, end: r.pos }
+  // DRDA SQLCAGRP: SQLCODE, SQLSTATE, SQLERRPROC, SQLCAXGRP, SQLDIAGGRP.
   const ca: SqlCa = {
-    sqlcode,
-    sqlstate,
-    sqlerrproc,
+    sqlcode: r.i32(),
+    sqlstate: r.chars(5),
+    sqlerrproc: r.chars(8).trimEnd(),
     sqlerrd: [],
     sqlwarn: '',
     rdbName: '',
     tokens: [],
   }
-  if (r.u8() === NULL_GROUP) return ca
-  // SQLCAXGRP (DRDA level 7 and later)
+  if (r.u8() !== NULL_GROUP) readSqlcaxgrp(r, ca, options)
+  const diagnostics = readSqldiaggrp(r)
+  if (diagnostics) ca.diagnostics = diagnostics
+  return { sqlca: ca, end: r.pos }
+}
+
+/** DRDA SQLCAXGRP (SQLAM 7 and later): SQLERRD, SQLWARN, RDB name, tokens. */
+function readSqlcaxgrp(r: SqlFieldReader, ca: SqlCa, options: SqlcardOptions) {
   for (let i = 0; i < 6; i++) ca.sqlerrd.push(r.i32())
   ca.sqlwarn = r.chars(11)
   ca.rdbName = r.varchars().trimEnd()
+  // SQLERRMSG_m (mixed) and SQLERRMSG_s (single byte): one of them holds the tokens.
   const mixed = r.varbytes()
   const single = r.varbytes()
-  ca.tokens = splitTokens(mixed.length > 0 ? mixed : single, options.codec)
-  return ca
+  ca.tokens =
+    mixed.length > 0
+      ? splitTokens(mixed, options.mixedCodec ?? options.codec)
+      : splitTokens(single, options.codec)
+}
+
+/**
+ * DRDA SQLDIAGGRP: SQLDIAGSTT, then the SQLDIAGCI condition and SQLDIAGCN
+ * connection arrays, each nullable. Db2 sends the group null unless the
+ * client asked for diagnostics, so the arrays are not decoded.
+ */
+function readSqldiaggrp(r: SqlFieldReader): SqlDiagnostics | undefined {
+  if (r.u8() === NULL_GROUP) return undefined
+  let diagnostics: SqlDiagnostics | undefined
+  if (r.u8() !== NULL_GROUP) {
+    const start = r.pos
+    diagnostics = {
+      functionCode: r.i32(),
+      costEstimate: r.i32(),
+      lastRow: r.i32(),
+      rowCount: 0n,
+    }
+    r.skip(16) // SQLDSNPM, SQLDSNRS, SQLDSRNS, SQLDSDCOD
+    diagnostics.rowCount = r.i64()
+    r.skip(SQLDIAGSTT_LENGTH - (r.pos - start))
+  }
+  for (const array of ['condition (SQLDIAGCI)', 'connection (SQLDIAGCN)']) {
+    if (r.u8() !== NULL_GROUP) {
+      throw new Db2ProtocolError(`SQLDIAGGRP ${array} rows are not supported`, {
+        offset: r.pos - 1,
+      })
+    }
+  }
+  return diagnostics
 }
 
 function splitTokens(bytes: Uint8Array, codec: Codec): string[] {
@@ -73,62 +147,4 @@ function splitTokens(bytes: Uint8Array, codec: Codec): string[] {
     }
   }
   return tokens
-}
-
-/** Sequential reader for the fixed and varying fields of an SQLCA. */
-class FieldReader {
-  private pos = 0
-  private readonly view: DataView
-
-  constructor(
-    private readonly data: Uint8Array,
-    private readonly options: SqlcardOptions,
-  ) {
-    this.view = new DataView(data.buffer, data.byteOffset, data.byteLength)
-  }
-
-  private need(n: number) {
-    if (this.pos + n > this.data.length) {
-      throw new Db2ProtocolError(
-        `SQLCARD ends early: needs ${n} bytes, ${this.data.length - this.pos} left`,
-        {
-          offset: this.pos,
-        },
-      )
-    }
-  }
-
-  u8(): number {
-    this.need(1)
-    return this.data[this.pos++]!
-  }
-
-  i32(): number {
-    this.need(4)
-    const v = this.view.getInt32(this.pos, this.options.littleEndian)
-    this.pos += 4
-    return v
-  }
-
-  chars(n: number): string {
-    this.need(n)
-    const s = this.options.codec.decode(this.data, this.pos, this.pos + n)
-    this.pos += n
-    return s
-  }
-
-  /** FD:OCA VCS/VCM: a 2-byte big-endian length, then the bytes. */
-  varbytes(): Uint8Array {
-    this.need(2)
-    const n = this.view.getUint16(this.pos, false)
-    this.pos += 2
-    this.need(n)
-    const out = this.data.subarray(this.pos, this.pos + n)
-    this.pos += n
-    return out
-  }
-
-  varchars(): string {
-    return this.options.codec.decode(this.varbytes())
-  }
 }

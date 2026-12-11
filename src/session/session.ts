@@ -1,12 +1,15 @@
 import { Db2ConnectionError, Db2Error } from '../errors'
 import { buildRequestChain, collectReplies, DssType } from '../protocol/dss'
-import type { ChainEntry, Dss, ReplyCollector } from '../protocol/dss'
-import { readDdmObjects } from '../protocol/ddm'
+import type { ChainEntry, ReplyCollector } from '../protocol/dss'
 import type { DdmObject } from '../protocol/ddm'
 import type { Transport } from '../transport'
 import { handshake } from './handshake'
+import { replyGroups } from './replies'
 import type { NormalizedOptions } from './options'
 import type { ServerProfile } from './server-profile'
+import { SectionPool } from './sections'
+import { sqlContext } from './sql-context'
+import type { SqlContext } from './sql-context'
 
 /**
  * `connecting`: handshake in progress. `ready`: idle. `busy`: requests are
@@ -47,6 +50,11 @@ export class Session {
   private failure: Error | undefined
   private profile: ServerProfile | undefined
   private readonly closeListeners = new Set<(error?: Error) => void>()
+  private sqlValue: SqlContext | undefined
+  /** Package sections for statements and cursors on this connection. */
+  readonly sections = new SectionPool()
+  /** Commit after every statement. On by default, as in the CLI and JDBC drivers. */
+  autocommit = true
 
   private constructor(private readonly transport: Transport) {
     // A server that drops an idle connection fails the session right away.
@@ -93,6 +101,12 @@ export class Session {
   get server(): ServerProfile {
     if (!this.profile) throw new Db2Error('the session has not connected yet')
     return this.profile
+  }
+
+  /** Codecs and names SQL commands use on this session. */
+  get sql(): SqlContext {
+    this.sqlValue ??= sqlContext(this.server)
+    return this.sqlValue
   }
 
   /**
@@ -181,14 +195,8 @@ export class Session {
   /** Commands as RQSDSSs in one chain; the reply objects for each, in order. */
   private async exchange(commands: Buffer[], signal?: AbortSignal): Promise<DdmObject[][]> {
     const entries = commands.map((payload) => ({ type: DssType.REQUEST, payload }))
-    const { chain, collector } = await this.sendChain(entries, signal)
-    const objects = (dss: readonly Dss[]) => dss.flatMap((d) => readDdmObjects(d.payload))
-    const groups = chain.correlationIds.map((id) => objects(collector.repliesFor(id)))
-    // Replies the server could not tie to a request (correlation id 0) explain
-    // why the first unanswered request failed.
-    const stray = objects(collector.unattributed)
-    if (stray.length > 0) (groups.find((g) => g.length === 0) ?? groups[0]!).push(...stray)
-    return groups
+    const { collector } = await this.sendChain(entries, signal)
+    return replyGroups(collector)
   }
 
   private async send(

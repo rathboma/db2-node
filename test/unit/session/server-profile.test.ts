@@ -29,7 +29,7 @@ describe('server profile', () => {
       pkgdftcst: undefined,
       usrid: undefined,
     }
-    expect(buildServerProfile(attrs, reply, 500)).toMatchObject({
+    expect(buildServerProfile(attrs, reply, 500, 'TESTDB')).toMatchObject({
       product: 'ZOS',
       littleEndian: false,
       version: '12.1.5',

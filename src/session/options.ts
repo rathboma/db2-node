@@ -52,15 +52,19 @@ export const DEFAULT_PORT = 50000
 export const DEFAULT_CONNECT_TIMEOUT = 30_000
 export const DEFAULT_APPLICATION_NAME = 'db2-node'
 const MECHANISMS: readonly SecurityMechanism[] = ['auto', 'USRIDPWD', 'EUSRIDPWD']
-/** DDM: RDBNAM may be up to 255 bytes from SQLAM 8; Db2 LUW names are at most 8 characters. */
-const MAX_NAME = 255
+/**
+ * DDM: RDBNAM may be up to 255 bytes from SQLAM 8, but PKGNAMCSN in its fixed
+ * form (all the driver sends) holds 18. Db2 LUW names are at most 8 characters.
+ */
+const MAX_NAME = 18
 
 /** Check options and fill in defaults. Throws TypeError or RangeError for bad options. */
 export function normalizeOptions(options: ConnectOptions): NormalizedOptions {
   if (options === null || typeof options !== 'object')
     throw new TypeError('options must be an object')
   const host = requireString(options.host, 'host')
-  const database = requireString(options.database, 'database')
+  // Db2 database names are not case sensitive; the CLI sends them upper case.
+  const database = requireString(options.database, 'database').toUpperCase()
   if (database.length > MAX_NAME)
     throw new RangeError(`database name is longer than ${MAX_NAME} characters`)
   const user = requireString(options.user, 'user')
