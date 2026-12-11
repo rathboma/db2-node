@@ -1,0 +1,8 @@
+-- SYSPROC.ADMIN_DROP_SCHEMA, used to drop suite schemas, needs the
+-- SYSTOOLSPACE table space, which a new database does not have.
+-- Statements end with @. Safe to run again.
+
+BEGIN
+  DECLARE CONTINUE HANDLER FOR SQLSTATE '42710' BEGIN END;
+  EXECUTE IMMEDIATE 'CREATE TABLESPACE SYSTOOLSPACE IN IBMCATGROUP MANAGED BY AUTOMATIC STORAGE EXTENTSIZE 4';
+END@

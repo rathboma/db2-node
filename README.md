@@ -277,7 +277,7 @@ bundlers may drop such imports.
 
 **Unit tests** (Vitest, `test/unit/`) cover every codec and command with byte-level
 fixtures. Fixtures are hex dumps in `test/fixtures/` recorded from a real Db2
-server by the trace tool, so tests reflect real server behaviour, not our reading
+server by the fixture recorder (below), so tests reflect real server behaviour, not our reading
 of the spec. Unit tests need no Docker and run on every push.
 
 Fixture files are annotated hex: `#` or `//` start comments, `@send` and `@recv`
@@ -301,15 +301,52 @@ server in Docker using [Testcontainers](https://node.testcontainers.org/):
 
 - Image `icr.io/db2_community/db2` (Community Edition), started with
   `privileged: true`, `LICENSE=accept`, `DB2INST1_PASSWORD`, `DBNAME=TESTDB`, and
-  waited on the `Setup has completed` log line.
-- Db2 takes minutes to start, so one container is started in Vitest
-  `globalSetup` and shared by all suites; each suite works in its own schema.
+  waited on the `Setup has completed` log line. Every container also gets a TLS
+  listener with a self-signed certificate for `localhost`.
+- Db2 takes minutes to start, so one container per profile is started in Vitest
+  `globalSetup` and shared by all suites; each suite works in its own schema
+  (`useSuiteSchema()`), created and dropped around the suite.
+- Profiles: `default` (`AUTHENTICATION=SERVER`) and `encrypt`
+  (`AUTHENTICATION=SERVER_ENCRYPT`, so plain `USRIDPWD` is refused). Tests ask
+  for one with `getDb2Server(profile)` or `describeWithProfile(profile)`.
 - `DB2_TEST_URL` points the suite at an existing server instead (local or CI
   service), skipping Testcontainers.
-- A second container profile enables TLS for SSL tests and `SERVER_ENCRYPT` for
-  encrypted-auth tests.
+- A seed (`test/integration/seed/`) creates schema `DB2NODE`: every column type
+  (nullable and `NOT NULL`), LOBs past 32 KB, XML, and procedures with
+  IN/OUT/INOUT parameters and two result sets.
+- Until the driver can run SQL, the harness seeds and creates schemas with IBM's
+  `db2` command line processor inside the container (`runClp()`), and checks
+  that the server answers with a hand-built `EXCSAT` probe.
+
+**Recorded fixtures**: `pnpm fixtures:record` runs the scenarios in
+`test/integration/recorder/scenarios.ts` through a recording TCP proxy and writes
+`test/fixtures/recorded/*.hex`, with passwords and security tokens masked. Today
+the client is IBM's CLP inside the container, so the fixtures show what IBM's own
+driver sends; the driver's transport can use the same proxy later. Unit tests
+check every recorded fixture is well formed and scrubbed.
+
+### Running integration tests locally
+
+Needs Docker (Docker Desktop, or Docker Engine on Linux) with privileged
+containers allowed, about 4 GB of free memory and 5 GB of disk for the image.
+
+```sh
+pnpm test:integration                               # default profile
+DB2_TEST_PROFILES=default,encrypt pnpm test:integration
+pnpm fixtures:record                                # rewrite test/fixtures/recorded/
+```
+
+- The first run pulls the image (about 1.5 GB compressed). After that a container
+  is ready in about 80 seconds, then tests run.
+- `DB2_TEST_URL=db2://db2inst1:password@host:50000/TESTDB` uses an existing server
+  and starts nothing. Add `?tlsPort=50001&tlsCa=/path/ca.pem` for TLS tests, and
+  `DB2_TEST_URL_ENCRYPT` for the encrypt profile. Such servers are not seeded and
+  suites that need CLP are skipped; run the files in `test/integration/seed/` with
+  `db2 -td@ -f <file>` to seed one by hand.
+- `DB2_TEST_IMAGE` overrides the image, for example another Db2 version.
 - The image is amd64 only. On Apple Silicon it needs Rosetta/emulation in Docker,
   or use `DB2_TEST_URL` with a remote server.
+- If a run is killed, Testcontainers' reaper removes the containers shortly after.
 
 **CI** (GitHub Actions): lint, typecheck and unit tests on every push; integration
 tests on PRs and `main`, with the image cached between runs.

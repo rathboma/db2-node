@@ -31,3 +31,47 @@ jobs:
       - run: pnpm test:unit
       - run: pnpm build
       - run: pnpm test:smoke
+
+  integration:
+    name: Integration tests (Db2 in Docker)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # Keep in step with DEFAULT_IMAGE in test/integration/harness/config.ts.
+      DB2_TEST_IMAGE: icr.io/db2_community/db2:11.5.9.0
+      DB2_TEST_PROFILES: default,encrypt
+      # Also exercise the fixture recorder; its output is uploaded below.
+      DB2_RECORD_FIXTURES: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+
+      - name: Restore Db2 image from cache
+        id: image-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/db2-image.tar.zst
+          key: db2-image-${{ env.DB2_TEST_IMAGE }}
+      - name: Load cached Db2 image
+        if: steps.image-cache.outputs.cache-hit == 'true'
+        run: zstd -dc ~/db2-image.tar.zst | docker load
+      - name: Pull Db2 image and save it for the cache
+        if: steps.image-cache.outputs.cache-hit != 'true'
+        run: |
+          docker pull "$DB2_TEST_IMAGE"
+          docker save "$DB2_TEST_IMAGE" | zstd -T0 -3 -o ~/db2-image.tar.zst
+
+      - run: pnpm test:integration
+
+      - name: Upload recorded fixtures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: recorded-fixtures
+          path: test/fixtures/recorded/
+          if-no-files-found: ignore
