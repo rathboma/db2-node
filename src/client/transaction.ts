@@ -2,8 +2,8 @@ import { Db2Error, Db2SqlError } from '../errors'
 import type { IsolationLevel, Session } from '../session'
 import { commit, executeImmediate, rollback } from '../statement'
 import type { ExecuteResult } from '../statement'
-import { requestOptions } from './connection'
-import type { ExecuteOptions } from './connection'
+import { cancellable } from './request-options'
+import type { ExecuteOptions } from './request-options'
 
 export interface TransactionOptions {
   /** Isolation for this transaction only; the connection's level is restored afterwards. */
@@ -32,17 +32,17 @@ export class Transaction {
 
   /** Run an SQL statement that returns no rows, in this transaction. */
   execute(sql: string, options: ExecuteOptions = {}): Promise<ExecuteResult> {
-    let request: ReturnType<typeof requestOptions>
     try {
       this.checkUsable()
-      request = requestOptions(options)
     } catch (err) {
       return Promise.reject(err)
     }
-    const running = executeImmediate(this.session, sql, request).catch((err: unknown) => {
-      if (err instanceof Db2SqlError && err.sqlstate.startsWith('40')) this.serverRollback ??= err
-      throw err
-    })
+    const running = cancellable(options, (r) => executeImmediate(this.session, sql, r)).catch(
+      (err: unknown) => {
+        if (err instanceof Db2SqlError && err.sqlstate.startsWith('40')) this.serverRollback ??= err
+        throw err
+      },
+    )
     const tracked = running.finally(() => this.inFlight.delete(tracked))
     tracked.catch(() => {})
     this.inFlight.add(tracked)

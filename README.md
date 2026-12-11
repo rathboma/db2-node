@@ -71,7 +71,8 @@ any layer below it. Only the top layer is public.
 └──────────────────────────────────────────────────────────────┘
 Shared (layer 0, used by every layer, imports none of them):
   src/errors/   Db2Error and its subclasses (Db2ProtocolError, Db2ConnectionError,
-                Db2AuthenticationError, Db2ReplyError, Db2SqlError, EncodingError, ...)
+                Db2AuthenticationError, Db2ReplyError, Db2SqlError, Db2CancelledError,
+                EncodingError, ...)
   src/trace/    protocol trace logging
 ```
 
@@ -284,9 +285,13 @@ A `Session` is one authenticated DRDA conversation on one socket.
   57014), or completes if it finished first, and the session stays usable.
   The next queued request waits until the interrupt is answered, so a late
   interrupt cannot hit it (an interrupt with nothing running is ignored).
+  `cancel()` works from the moment the request starts being written.
   Without a token or a connector (in-memory tests), when the interrupt
-  fails, or when nothing ends within `session.cancelGrace` (10 s), the read
-  is abandoned and the session fails, as before.
+  fails, or when the server takes longer than `session.cancelGrace` (10 s)
+  to confirm the interrupt, or again to send the replies after it, the read
+  is abandoned and the session fails. If the replies came but the interrupt
+  failed, the session fails after returning them, since the interrupt could
+  still reach the next request.
 
 ### 5. Statements (`src/statement/`)
 
@@ -374,15 +379,23 @@ await conn.close()
 - Cancel and timeouts: `conn.cancel()` interrupts the statement running now
   (queued ones are untouched); `{ signal }` and `{ timeout }` (ms from the
   call, queue time included) on every statement method do the same for
-  that statement. A cancelled statement fails with `Db2SqlError` code
-  `CANCELLED`; one still queued rejects with the signal's reason.
+  that statement. Every cancel has `code: 'CANCELLED'`: a statement the
+  server interrupted is a `Db2SqlError` (SQLCODE -952); one still queued,
+  or given up on, is a `Db2CancelledError` (`timedOut`, `cause` is the abort
+  reason). Without interrupt support the connection is closed as well.
 - `createPool(connectOptions, { max, min, idleTimeout, acquireTimeout,
   validateAfter })` (`client/pool.ts`, `client/pool-reset.ts`):
   `acquire()`/`release(conn)`, `use(fn)`, `execute()`, `transaction()`,
-  `stats`, `close()`. Connections open on demand up to `max`; idle ones
-  above `min` close after `idleTimeout`; one idle for `validateAfter` ms is
-  checked with an empty commit before it is handed out. Release resets the
-  connection in the background: it waits for its requests, rolls back an
+  `stats`, `close()`. Each lease is a new `Connection` handle on a pooled
+  session; `release()` revokes it, so a late call from the old holder
+  throws instead of running in the next caller's session. Connections open
+  on demand up to `max` (nothing is opened ahead of time); idle ones beyond
+  `min` idle close after `idleTimeout`; one idle for `validateAfter` ms is
+  checked with an empty commit before it is handed out. A failed open
+  still gives queued callers a try of their own. `close()` rejects waiters
+  and resolves once idle connections and ones being opened or reset are
+  closed. Release resets the connection in the background (at most 30 s,
+  then it is dropped): it waits for its requests, rolls back an
   open unit of work, and restores autocommit, isolation and the special
   registers the driver set (`session.registers`) to their state at connect;
   a schema or path set without a connect-time value, a running

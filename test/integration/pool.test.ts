@@ -66,8 +66,8 @@ describeWithProfile('default')('connection pool', () => {
     first.isolation = 'UR'
     await first.execute(`INSERT INTO ${table()} VALUES (100, 'left open')`)
     p.release(first)
+    await expect(first.execute('DELETE FROM X')).rejects.toThrow(/released/)
     const again = await p.acquire()
-    expect(again).toBe(first)
     expect(again.autocommit).toBe(true)
     expect(again.isolation).toBe('CS')
     p.release(again)
@@ -80,10 +80,10 @@ describeWithProfile('default')('connection pool', () => {
     const p = pool({}, { max: 1 })
     const first = await p.acquire()
     await first.setSchema(schema)
+    const closed = new Promise((resolve) => first.onClose(resolve))
     p.release(first)
     const next = await p.acquire()
-    expect(next).not.toBe(first)
-    expect(first.closed).toBe(true)
+    await closed
     // The new connection uses the default schema: the unqualified name is not found.
     await expect(next.execute(`INSERT INTO HITS VALUES (1, 'x')`)).rejects.toMatchObject({
       sqlcode: -204,

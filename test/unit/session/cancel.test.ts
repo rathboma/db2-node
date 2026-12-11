@@ -97,6 +97,26 @@ describe('cancelling a running request', () => {
     expect(session.state).toBe('failed')
   })
 
+  it('fails the session after the replies when the interrupt itself fails', async () => {
+    const server = scriptedServer([
+      ...loadRoundTrips('session/connect-usridpwd.hex'),
+      { commands: [CP.EXCSQLIMM], replies: [] },
+    ])
+    const reply = endChain(excsqlimmReplies(FIRST_ID, sqlcard(0, '00000', 1), false))
+    const connector = async () => {
+      // The statement finishes on its own; the interrupt connection then breaks.
+      for (const frame of reply) server.peer.send(frame)
+      await tick()
+      throw new Error('cannot reach the server')
+    }
+    const session = await Session.open(server.transport, options, connector)
+    const running = executeImmediate(session, 'UPDATE T SET A = 1')
+    await tick()
+    session.cancel()
+    expect(await running).toMatchObject({ rowCount: 1 })
+    expect(session.state).toBe('failed')
+  })
+
   it('fails the session when it cannot interrupt (no connector)', async () => {
     const server = scriptedServer([
       ...loadRoundTrips('session/connect-usridpwd.hex'),

@@ -21,6 +21,7 @@ export type {
 export type { TlsOptions } from './transport'
 export {
   Db2AuthenticationError,
+  Db2CancelledError,
   Db2ConnectionError,
   Db2Error,
   Db2ProtocolError,

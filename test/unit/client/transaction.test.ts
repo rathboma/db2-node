@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Connection } from '../../../src/client/connection'
-import { Db2Error, Db2SqlError } from '../../../src/errors'
+import { Db2CancelledError, Db2Error, Db2SqlError } from '../../../src/errors'
 import { CP, readDdmObjects } from '../../../src/protocol/ddm'
 import { decodeDssFrames } from '../../../src/protocol/dss'
 import { Session, normalizeOptions } from '../../../src/session'
@@ -223,6 +223,21 @@ describe('Connection.transaction', () => {
     await expect(conn.transaction(async () => {})).rejects.toThrow(/uncommitted changes/)
     await conn.rollback()
     expect(conn.autocommit).toBe(false)
+  })
+})
+
+describe('Connection cancellation', () => {
+  it('reports a statement cancelled while queued as Db2CancelledError', async () => {
+    const { conn } = await connected([{ commands: [CP.EXCSQLIMM, CP.RDBCMM], replies: [] }])
+    void conn.execute('DELETE FROM T').catch(() => {})
+    const queued = await conn.execute('DELETE FROM T', { timeout: 10 }).catch((e) => e)
+    expect(queued).toBeInstanceOf(Db2CancelledError)
+    expect(queued).toMatchObject({ code: 'CANCELLED', timedOut: true })
+    const controller = new AbortController()
+    const aborted = conn.execute('DELETE FROM T', { signal: controller.signal }).catch((e) => e)
+    controller.abort(new Error('stop'))
+    expect(await aborted).toMatchObject({ code: 'CANCELLED', timedOut: false })
+    expect(conn.cancel()).toBe(true)
   })
 })
 
